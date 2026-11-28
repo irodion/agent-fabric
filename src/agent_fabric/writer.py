@@ -9,8 +9,8 @@ The wiki's commit is made in its own checkout, which is mine too, and only while
 with nothing under way, such as a merge or a rebase: then nothing of mine is in the way, and a commit that fails
 leaves it clean again. Otherwise the digest waits, and the same call later writes it.
 
-A root's local digests and quarantine are in kb's data folder, out of the root's `.fabric/`, which an agent started
-at the root can write. Its wiki is there, so every folder on the way to a file in it is checked for links."""
+A root's wiki, local digests and quarantine are in kb's data folder, out of the root's `.fabric/`, which an agent
+started at the root can write. Every folder on the way to a file below them is still checked for links."""
 
 import os
 import secrets
@@ -25,7 +25,7 @@ from typing import Literal
 from agent_fabric.config import read_config
 from agent_fabric.decisions import agents_file
 from agent_fabric.secretgate import redact, scan
-from agent_fabric.wikirepo import MAIN, Git, GitError, ensure_wiki
+from agent_fabric.wikirepo import MAIN, Git, GitError, ensure_wiki, unmoved
 from agent_fabric.workspaces import Workspace
 
 LOG = "log.md"
@@ -64,8 +64,8 @@ def write(workspace: Workspace, env: Mapping[str, str], now: datetime, digest: D
     written or a link in it leads elsewhere. The same call made again later finishes the job."""
     text, project = redact(digest.text), digest.project
     config = read_config(env)
-    local = _unlinked(workspace, workspace.local(env), digest.path)
-    quarantine = _unlinked(workspace, workspace.quarantine(env), digest.path)
+    local = _unlinked(workspace.local(env), digest.path)
+    quarantine = _unlinked(workspace.quarantine(env), digest.path)
     allowed = project in config.allowed(workspace.root)
     if not allowed or (digest.headless and project not in config.headless(workspace.root)):
         _move(text, local, away=quarantine)
@@ -77,9 +77,10 @@ def write(workspace: Workspace, env: Mapping[str, str], now: datetime, digest: D
     if rules := scan(f"{text}\n{label}\n{project}\n{digest.path}\n", env):
         _move(text, quarantine, away=local)
         return Written("quarantine", quarantine, tuple(rules))
-    folder = _unlinked(workspace, workspace.wiki(env), ".")
-    _unlinked(workspace, folder, digest.path)
-    _unlinked(workspace, folder, LOG)
+    unmoved(workspace.wiki(env), workspace.old_wiki())
+    folder = workspace.wiki(env)
+    _unlinked(folder, digest.path)
+    _unlinked(folder, LOG)
     wiki = ensure_wiki(folder, env, agents_file())
     committed = _commit(wiki, digest.path, text, now.astimezone(UTC), label)
     local.unlink(missing_ok=True)
@@ -179,15 +180,12 @@ def _restore(wiki: Git, before: dict[str, bytes | None], made: list[Path]) -> st
     return ", ".join(left)
 
 
-def _unlinked(workspace: Workspace, folder: Path, relative: str) -> Path:
-    """`relative` in `folder`, refused where a link on the way would lead elsewhere: a root's `.fabric/` is open to
-    its agents. Checked from the root down for a folder there, and from the folder itself for any other: kb's data
-    folder may be under a root such as `~`, through a link the user made."""
+def _unlinked(folder: Path, relative: str) -> Path:
+    """`relative` in `folder`, refused where a link below `folder` would lead elsewhere. Checked from the folder
+    itself down, not above it: kb's data folder may be under a root such as `~`, through a link the user made."""
     target = folder / relative
-    fabric = workspace.root / ".fabric" if workspace.root is not None else None
-    base = fabric.parent if fabric is not None and folder.is_relative_to(fabric) else folder
-    current = base
-    for part in target.relative_to(base).parts:
+    current = folder
+    for part in target.relative_to(folder).parts:
         current /= part
         if current.is_symlink():
             raise OSError(f"{current} is a link, which kb won't follow")

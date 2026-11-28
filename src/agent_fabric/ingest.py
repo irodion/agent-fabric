@@ -42,7 +42,7 @@ from agent_fabric.pages import (
 )
 from agent_fabric.paths import config_file, tilde
 from agent_fabric.secretgate import redact, scan
-from agent_fabric.wikirepo import MAIN, Git, ensure_wiki, open_worktree, publish, ready
+from agent_fabric.wikirepo import MAIN, Git, ensure_wiki, open_worktree, publish, ready, unmoved
 from agent_fabric.workspaces import Workspace
 
 KINDS = ("gotcha", "fix", "decision", "idea")  # what a run takes; an idea skips the model
@@ -377,6 +377,7 @@ def ingest(
 ) -> tuple[int, str]:
     """`kb ingest` on one workspace's inbox and wiki, under its lock and on its backend, or the one named
     (docs/design.md §4.7, §4.11). A dry run asks no model, so it needs none."""
+    unmoved(workspace.wiki(ctx.env), workspace.old_wiki())
     if dry_run:
         return _pass(ctx, workspace, project, dry_run=True)
     ctx = replace(ctx, backend=_backend(ctx, workspace, backend))

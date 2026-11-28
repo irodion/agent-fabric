@@ -3,6 +3,7 @@
 The worktree stays on a detached HEAD, and a branch only moves by `publish`, so nothing here keeps a branch checked
 out: deleting `ingest/<date>` by hand always works, which is how a whole batch is rejected."""
 
+import os
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -83,11 +84,38 @@ def ensure_wiki(folder: Path, env: Mapping[str, str], agents: str) -> Git:
     return git
 
 
+def linked(folder: Path) -> str | None:
+    """Why a root's wiki at `folder` is refused for being a link, which would lead kb's git back to where an agent can
+    write; None when it isn't one (docs/design.md §4.11)."""
+    if os.path.islink(folder):  # never raises, where Path.is_symlink can before 3.14
+        return f"{folder} is a link, which kb won't follow for a root's wiki; make it the wiki repo itself"
+    return None
+
+
+def unmoved(folder: Path, old: Path | None) -> None:
+    """Refuse a root's wiki while one is still where it was kept before, in the root's `.fabric/`, which kb never
+    reads: no new wiki starts beside it until the user moves or deletes it, and a wiki in kb's data that is a link is
+    refused too (docs/design.md §4.11). A `.fabric/` that can't be searched counts as holding one."""
+    if old is None:
+        return
+    if why := linked(folder):
+        raise GitError(why)
+    try:
+        os.lstat(old)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as e:
+        raise GitError(f"can't tell whether {old} holds the root's earlier wiki: {e.strerror or e}") from e
+    raise GitError(
+        f"{old} is where the root's wiki was kept before; move it to {folder}, or delete it (docs/design.md §4.11)"
+    )
+
+
 def open_worktree(wiki: Git, folder: Path, start: str) -> Git:
     """The worktree at `start`, with anything a run that died left behind dropped. It holds nothing of its own, so one
     that no longer works, such as after the wiki was restored from its bundle, is made again, and so is anything that
-    isn't this wiki's worktree: a root's is in its `.fabric/`, which an agent there can write, and a link to another
-    repo would get its checkout forced and its files cleaned (docs/design.md §4.11)."""
+    isn't this wiki's worktree: a link to another repo would get its checkout forced and its files cleaned
+    (docs/design.md §4.11)."""
     tree = Git(folder, wiki.env)
     if folder.is_symlink() or folder.is_file():
         folder.unlink()  # never followed

@@ -580,9 +580,9 @@ allow = ["github.com/me/agent-fabric", "github.com/me/billing-api"]   # project 
 headless = []   # allowed projects whose headless runs (§4.3) are published too
 ```
 
-A root's `allow` and `headless` are in its `[[workspace]]` entry, and its local digests and quarantine in kb's data
-folder, `~/.local/share/agent-fabric/workspaces/<name>-<hash>/`, out of its `.fabric/`, which an agent started at the
-root can write.
+A root's `allow` and `headless` are in its `[[workspace]]` entry, and its wiki, local digests and quarantine in kb's
+data folder, `~/.local/share/agent-fabric/workspaces/<name>-<hash>/`, out of its `.fabric/`, which an agent started at
+the root can write (§4.11).
 
 For every file written into the wiki repo, in order:
 
@@ -619,9 +619,9 @@ the id as they are too, since redacting the line can hide a token the path still
 A session's latest digest is in one place: one written to the quarantine or the local folder is removed from the
 other, and one committed to the wiki from both, as when a quarantined digest comes out clean after a reopen, or a
 project is allowed. A copy committed to the wiki before stays there: a reopened session whose new digest is
-quarantined keeps its last clean one in the wiki. Every folder on the way to a file in a root's wiki must be a
-folder and not a link, checked from the root down. Only there, in the root's `.fabric/`: kb's data folder can be under a root
-such as `~`, through a link the user made, as a dotfiles manager does.
+quarantined keeps its last clean one in the wiki. Every folder below the wiki, the local folder and the quarantine
+on the way to a file must be a folder and not a link, checked from that folder down, not from above it: kb's data
+folder can be under a root such as `~`, through a link the user made, as a dotfiles manager does.
 
 Local-only digests go through step 1 as well, so `kb` output never shows raw secrets.
 
@@ -636,7 +636,7 @@ commits in the checkout, git's index lock and its mid-merge refusal are what cou
 ### 4.6 Wiki repo
 
 One local repo per workspace, for all its projects, with no remote: `~/wiki` for the default workspace and
-`<root>/.fabric/wiki` for a workspace root (§4.11).
+`~/.local/share/agent-fabric/workspaces/<name>-<hash>/wiki` for a workspace root, out of the root (§4.11).
 
 ```
 AGENTS.md          schema: the wording of ingest's questions, and the rules for `kb prune`'s summaries
@@ -1302,9 +1302,8 @@ repo holds its subprojects:
 ```
 ~/work/acme/                 a workspace root
   .fabric/
-    inbox/                   notes from every project below
-    wiki/                    its wiki repo (§4.6), no remote
-    ingest-wt/               its ingest worktree (§4.7)
+    inbox/                   notes from every project below; its wiki (§4.6) and ingest worktree (§4.7) are in
+                             kb's data, ~/.local/share/agent-fabric/workspaces/acme-<hash>/
   billing-api/               a project, its own git repo
   infra/
 ~/code/agent-fabric/         under no root: the default workspace
@@ -1366,15 +1365,30 @@ share_machine_notes = false                          # keep this workspace's mac
   and `kb ingest --project P` stay within one workspace too, so the same repo cloned into two is never confused.
 - **The root isn't a git repo, nor inside one.** Its projects are repos of their own, and a repo above them would list
   each as an untracked embedded repo, and could commit `.fabric/inbox/`'s raw notes past §4.5's gate. `kb setup`
-  refuses a root that is in a git work tree. The wiki is the repo, inside `.fabric/`.
+  refuses a root that is in a git work tree. The wiki is the repo, kept in kb's data, out of the root (below).
 - **Sandboxes.** An agent writes notes only through `kb note`, into its workspace's inbox, so every inbox goes on
   Claude Code's and Codex's write lists (§4.10). A session started in a root rather than in a project can also write
   `.fabric/` directly, as an unsandboxed agent can write the default inbox and `~/wiki`: the inbox is append-only by
-  `kb`'s rule, not the filesystem's, and a commit made straight on the wiki's `main` skips review. The skill says to
-  start agents in a project, not in a root. The agents' write lists are per agent, not per project, so a sandboxed
-  agent anywhere can write a file into any workspace's inbox: workspaces keep honest agents' notes apart, and the
-  sandbox doesn't keep a misbehaving one out. A note is untrusted wherever it lands (§7), and ingest's evidence step
-  reads refs only from the note's own project (§4.7).
+  `kb`'s rule, not the filesystem's. The skill says to start agents in a project, not in a root. The agents' write
+  lists are per agent, not per project, so a sandboxed agent anywhere can write a file into any workspace's inbox:
+  workspaces keep honest agents' notes apart, and the sandbox doesn't keep a misbehaving one out. A note is untrusted
+  wherever it lands (§7), and ingest's evidence step reads refs only from the note's own project (§4.7).
+- **The wiki is out of the root** (decided 2026-11-28). A root's wiki, its ingest worktree and ingest's lock are in
+  `~/.local/share/agent-fabric/workspaces/<name>-<hash>/`, beside its local digests, quarantine and `index.db`. In
+  `.fabric/`, an agent started at the root could plant a hook, a `core.fsmonitor`, a filter driver or a signing program
+  in the wiki's `.git`, which ingest and the digest writer would run outside any sandbox, commit straight on `main`
+  past review, or swap a folder for a link between a check and a write. Running the wiki's git with hooks and
+  fsmonitor off would have closed two of those ways in and left the rest, and turned off my own hooks, such as
+  a gitleaks pre-commit, on the wiki's commits. A root's wiki kept in `.fabric/wiki` before is mine to move by hand,
+  deleting the `ingest-wt/` and `ingest.lock` beside it, which kb makes again, and pruning the moved repo's record of
+  that worktree: kb can't tell it from one an agent at the root made there, so it never reads or
+  copies it, and while anything is at `.fabric/wiki`, or `.fabric/` can't be searched, ingest and the digest writer
+  refuse the workspace rather than start a new wiki beside it. A root's wiki in kb's data that is a link is refused
+  too, by them and by `kb doctor`, since it would lead kb's git back to where an agent can write. kb has one install,
+  mine, so it carries no migration: an automatic copy failed three review rounds, and `kb doctor`'s steps for a manual
+  move three more (2026-11-28), each round finding a link or an unreadable folder that made a step wrong. The cost of
+  the move: a root's data folder is named by a hash of its path, so a root moved or renamed gets a new, empty wiki, as
+  it gets new local digests and a new index, and I move the old folder across by hand.
 - **Moving a project** into or out of a root moves where its new notes go. Its open notes stay in the old inbox, where
   they're resolved from a folder in the old workspace (for the default workspace, any folder under no root, such as
   `~`), and a lasting one is written again from the new place.
@@ -1419,7 +1433,7 @@ nothing from it, so hooks and notes don't load it.
 | Path | Contents | In git |
 |---|---|---|
 | `~/.config/agent-fabric/config.toml` | machine settings (hooks, idle timeout, ports, project aliases) and every workspace's: the default's allow list and backend, and a `[[workspace]]` entry per root | no |
-| `<root>/.fabric/` | a workspace root's `inbox/`, `wiki/` and `ingest-wt/`; its settings are in the machine config (§4.11) | the wiki only, as its own repo |
+| `<root>/.fabric/` | a workspace root's `inbox/`; its settings are in the machine config, and its wiki, `ingest-wt/`, local digests and quarantine in `~/.local/share/agent-fabric/workspaces/<name>-<hash>/` (§4.11) | no |
 | `~/.local/share/agent-fabric/state.db` | cursors, loops, flags | no (backed up) |
 | `~/.local/share/agent-fabric/index.db` | search index | no (rebuildable) |
 | `~/.local/share/agent-fabric/quarantine/` | digests blocked by gitleaks | no |
@@ -1684,6 +1698,9 @@ reach of an agent working in a root (§4.11). Decided 2026-11-18: `claude` is a 
 aren't, on the versions checked (§4.7). Decided 2026-11-19: Copilot CLI gets its own `CaptureSource` over its
 session files, as Cursor CLI does, since agentsview fails it under a read-only home and the unit can't give it the
 write access to Copilot's folder that would fix it (§4.1); the files also hold the `cwd` agentsview left empty.
+Decided 2026-11-28: a root's wiki moves out of the root into kb's data, since an agent at the root could plant what
+kb's git then runs outside any sandbox, rather than running that git with hooks and fsmonitor off; with no migration,
+as kb has one install (§4.11).
 
 Open (2026-11-26):
 
@@ -1692,11 +1709,6 @@ Open (2026-11-26):
 
 Open (2026-11-22):
 
-- A root's wiki is in its `.fabric/`, which an agent started at the root, rather than in a project under it, can
-  write. Such an agent could add a hook or a `core.fsmonitor` to the wiki's git, which ingest and the digest writer
-  then run outside any sandbox, or swap a folder for a link between the writer's check and its write. Whether to
-  move a root's wiki out of the root, or run its git with hooks and fsmonitor off, is to decide for ingest and the
-  writer together.
 - When `state.db` forgets a session. The tracker's sessions and the digester's rows, each with two snapshots of up
   to 2 MB of diff, are kept for good, as a session can reopen. Pruning them is to decide for both together.
 

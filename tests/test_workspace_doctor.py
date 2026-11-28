@@ -11,6 +11,7 @@ import pytest
 from conftest import PROJECT, Kb, Lab
 from test_doctor import codex_config, install_kb, report, rows, uses_claude_code
 from test_timer import calls, installed_kb, systemd_state
+from test_workspace_ingest import in_a_root, wiki_of
 
 from agent_fabric import config
 
@@ -100,7 +101,12 @@ def test_each_workspaces_wiki_gets_its_row(lab: Lab) -> None:
 
     wiki = rows(lab.kb("doctor").stdout, "wiki")
 
-    assert [(status, path) for status, path, _ in wiki] == [("ok", "~/code/.fabric/wiki")]
+    [(status, path, _)] = wiki
+    assert (status, path.startswith("~/.local/share/agent-fabric/workspaces/code-"), path.endswith("/wiki")) == (
+        "ok",
+        True,
+        True,
+    )
 
 
 UNITS = Path(".config") / "systemd" / "user"
@@ -422,3 +428,16 @@ def test_doctor_reads_the_config_once(lab: Lab, monkeypatch: pytest.MonkeyPatch,
     lab.kb("doctor", *args)
 
     assert len(reads) == 1
+
+
+def test_a_roots_wiki_in_kbs_data_that_is_a_link_is_a_problem_and_isnt_followed(lab: Lab, tmp_path: Path) -> None:
+    root = in_a_root(lab)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / ".git").mkdir(parents=True)  # not a repo: git run there would fail, and show it was followed
+    wiki = wiki_of(lab, root)
+    wiki.parent.mkdir(parents=True)
+    wiki.symlink_to(elsewhere)
+
+    rows_ = rows(lab.kb("doctor").stdout, "wiki")
+
+    assert [(status, "is a link" in detail) for status, _, detail in rows_] == [("problem", True)]

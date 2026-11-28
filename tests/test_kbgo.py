@@ -101,8 +101,8 @@ def test_kb_paths_in_a_registered_root_names_the_roots_own(kb: Kb) -> None:
     data = Path(local).parent
     assert data.parent == kb.home / ".local" / "share" / "agent-fabric" / "workspaces"
     assert data.name.startswith("work-")
-    assert wiki == str(root / ".fabric" / "wiki")
-    assert paths["index"] == str(data / "index.db")  # out of the root's .fabric/, which an agent there can write
+    # out of the root's .fabric/, which an agent there can write
+    assert (wiki, paths["index"]) == (str(data / "wiki"), str(data / "index.db"))
 
 
 def test_kb_paths_with_a_config_it_cant_read_says_so(kb: Kb) -> None:

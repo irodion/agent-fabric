@@ -38,7 +38,8 @@ To set it up, follow [Install](#install), on your own or with an agent guiding y
              ~/wiki/wiki/machine.md             the machine's notes
 ```
 
-The paths are the default workspace's. A workspace root keeps its own inbox and wiki under `<root>/.fabric/`.
+The paths are the default workspace's. A workspace root keeps its own inbox in `<root>/.fabric/`, and its wiki in
+`~/.local/share/agent-fabric/workspaces/<name>-<hash>/wiki/`, out of the root's reach.
 
 Two hooks remind each agent that notes exist: at session start (with a count of open notes, never their text) and
 at the end of a turn, once per session and again later in a long one (a question: did this session find something the
@@ -82,7 +83,7 @@ prints.
 
    - **Workspaces.** Notes go to an inbox, and later to a wiki, shared by the projects of one workspace. With no
      workspace registered, every project shares one, the default. To keep a set of repos apart, such as a client's,
-     register the folder that holds them as a workspace root: its projects' notes then go to `<root>/.fabric/`, and
+     register the folder that holds them as a workspace root: its projects' notes then go to `<root>/.fabric/inbox/`, and
      never meet the others'. A root isn't a git repo itself. Agents should be started in a project, not in a root.
    - **Per workspace** (for the wiki, [below](#turn-it-on)): the projects whose notes may be filed (none at first), the
      backend that answers ingest's questions (`codex` or `claude`, among those installed: setup names the one installed
@@ -278,7 +279,8 @@ That's expected.
 
 The wiki is optional, and these steps can be agent-guided too. Nothing goes to the wiki, or to a model, until step 2.
 They're written for the default workspace. For a workspace root, run `kb ingest` from a folder inside the root or add
-`--workspace <root>`, and in the `git` commands use its wiki, `<root>/.fabric/wiki`, in place of `~/wiki`.
+`--workspace <root>`, and in the `git` commands use its wiki, the folder `kb doctor`'s `wiki` row names once it exists
+(`kb ingest` names it before), in place of `~/wiki`.
 
 1. **Install what ingest needs** (you). [gitleaks](https://github.com/gitleaks/gitleaks) on `PATH`, and the
    [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code), logged in. Done when
@@ -354,7 +356,9 @@ Review manifests/2026-11-06.md on ingest/2026-11-06, then: git -C ~/wiki merge i
 `status` notes describe a moment and never reach the wiki. An idea isn't a claim: it skips the model and goes under its
 project in `ideas.md` at the wiki's root, for you to act on. One open for over 30 days expires: `kb inbox` stops listing
 it (`--all` still does), and ingest moves it to `inbox/done/` unfiled. The first run creates the workspace's wiki
-(`~/wiki`, or `<root>/.fabric/wiki/`) as a local git repo, with no remote. A run:
+(`~/wiki`, or a root's in kb's data folder) as a local git repo, with no remote. A root's wiki kept in
+`<root>/.fabric/wiki/` before is yours to move there by hand: ingest refuses the root while anything is at
+`<root>/.fabric/wiki/`. A run:
 
 1. **Gates, with no model.** It runs `kb lint`, and moves resolved notes, and notes filed on a merged branch, to
    `inbox/done/<yyyy>/<mm>/`. With fewer than 3 notes to take and the oldest under 7 days old, it stops there and
@@ -442,9 +446,11 @@ exists (§5).
 | `~/.local/share/agent-fabric/hooks/` | one marker per agent session, removed after 7 days without a hook |
 | `~/.local/share/agent-fabric/ingest-wt/` | ingest's worktree of the wiki |
 | `~/wiki/` | the wiki repo |
-| `<root>/.fabric/` | a workspace root's `inbox/`, `wiki/` and `ingest-wt/` |
+| `<root>/.fabric/` | a workspace root's `inbox/` |
+| `~/.local/share/agent-fabric/workspaces/<name>-<hash>/` | a workspace root's `wiki/`, `ingest-wt/`, local digests, quarantine and search index |
 
-`XDG_CONFIG_HOME` and `XDG_DATA_HOME` move the first four. The data paths and `~/wiki/` are the default workspace's.
+`XDG_CONFIG_HOME` and `XDG_DATA_HOME` move the first four and the last. The data paths but the last, and `~/wiki/`, are
+the default workspace's.
 
 ## Security and privacy
 

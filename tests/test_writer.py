@@ -276,20 +276,49 @@ def test_a_workspace_root_keeps_its_digests_out_of_its_fabric_folder(env: dict[s
     assert not (root / ".fabric").exists()
 
 
-@pytest.mark.parametrize("link", [".fabric", ".fabric/wiki"])
-def test_a_link_out_of_a_workspace_root_is_refused_for_the_wiki(
-    env: dict[str, str], tmp_path: Path, link: str
+def test_a_link_for_a_workspace_roots_fabric_folder_doesnt_lead_the_wiki_elsewhere(
+    env: dict[str, str], tmp_path: Path
 ) -> None:
     root = tmp_path / "work"
-    (root / link).parent.mkdir(parents=True, exist_ok=True)
+    root.mkdir()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    (root / link).symlink_to(elsewhere)
+    (root / ".fabric").symlink_to(elsewhere)  # what an agent started at the root can make
     configure(env, f'[[workspace]]\nroot = "{root}"\nallow = ["{PROJECT}"]\n')
 
-    with pytest.raises(OSError, match="is a link"):
-        put(env, workspace=Workspace(root.resolve()))
+    written = put(env, workspace=Workspace(root.resolve()))
+
+    data = Path(env["HOME"]) / ".local" / "share" / "agent-fabric" / "workspaces"
+    assert (written.where, written.path.is_relative_to(data)) == ("wiki", True)
     assert not any(elsewhere.iterdir())
+
+
+def test_a_link_where_a_roots_wiki_was_kept_is_refused_rather_than_followed(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    root = tmp_path / "work"
+    (root / ".fabric").mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / ".fabric" / "wiki").symlink_to(elsewhere)
+    configure(env, f'[[workspace]]\nroot = "{root}"\nallow = ["{PROJECT}"]\n')
+
+    with pytest.raises(GitError, match="where the root's wiki was kept before"):
+        put(env, workspace=Workspace(root.resolve()))
+    assert (any(elsewhere.iterdir()), Workspace(root.resolve()).wiki(env).exists()) == (False, False)
+
+
+def test_a_digest_for_a_root_whose_wiki_is_still_in_its_fabric_folder_waits_for_it_to_move(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    root = tmp_path / "work"
+    old = root / ".fabric" / "wiki"
+    old.mkdir(parents=True)
+    configure(env, f'[[workspace]]\nroot = "{root}"\nallow = ["{PROJECT}"]\n')
+
+    with pytest.raises(GitError, match="where the root's wiki was kept before"):
+        put(env, workspace=Workspace(root.resolve()))
+    assert not Workspace(root.resolve()).wiki(env).exists()
 
 
 @pytest.mark.parametrize("state", ["rebase-apply", "sequencer", "BISECT_LOG"])
@@ -462,3 +491,18 @@ def test_a_commit_that_lands_before_git_fails_is_not_undone(
         put(env)
     assert status(env) == ""
     assert git(env, "show", "HEAD:log.md").count("digest") == 2
+
+
+def test_a_roots_wiki_in_kbs_data_that_is_a_link_is_refused(env: dict[str, str], tmp_path: Path) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    configure(env, f'[[workspace]]\nroot = "{root}"\nallow = ["{PROJECT}"]\n')
+    wiki = Workspace(root.resolve()).wiki(env)
+    wiki.parent.mkdir(parents=True)
+    wiki.symlink_to(elsewhere)  # a link moved in from .fabric/, pointing where an agent can write
+
+    with pytest.raises(GitError, match="is a link"):
+        put(env, workspace=Workspace(root.resolve()))
+    assert not any(elsewhere.iterdir())

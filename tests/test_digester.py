@@ -270,7 +270,7 @@ def test_a_session_keeps_the_workspace_it_was_first_seen_in_after_its_worktree_g
     [written] = [w for w in lab.step(LATER) if w.path.name.endswith("-s2.md")]
 
     assert written.where == "wiki"
-    assert written.path.is_relative_to(root / ".fabric" / "wiki")
+    assert written.path.is_relative_to(Path(lab.env["HOME"]) / ".local" / "share" / "agent-fabric" / "workspaces")
 
 
 def test_a_session_finalized_before_its_turn_end_was_read_isnt_snapshotted_after(lab: Lab) -> None:
