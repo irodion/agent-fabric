@@ -26,7 +26,14 @@ class Workspace:
         return inbox_dir(env) if self.root is None else self.root / ".fabric" / "inbox"
 
     def wiki(self, env: Mapping[str, str]) -> Path:
-        return wiki_dir(env) if self.root is None else self.root / ".fabric" / "wiki"
+        """Its wiki repo (docs/design.md §4.6): a root's in kb's data, out of the root's `.fabric/`, which an agent
+        started at the root can write, while ingest and the digest writer run the wiki's git outside any sandbox."""
+        return wiki_dir(env) if self.root is None else workspace_data(self.root, env) / "wiki"
+
+    def old_wiki(self) -> Path | None:
+        """Where a root kept its wiki before it moved out of the root's `.fabric/`: never read, only named for the
+        user to move or delete (docs/design.md §4.11)."""
+        return None if self.root is None else self.root / ".fabric" / "wiki"
 
     def local(self, env: Mapping[str, str]) -> Path:
         """Its digests that stay on the machine (docs/design.md §4.5)."""
@@ -42,11 +49,11 @@ class Workspace:
 
     def worktree(self, env: Mapping[str, str]) -> Path:
         """Where `kb ingest` works, so it never touches the wiki's own checkout (docs/design.md §4.7)."""
-        return ingest_worktree(env) if self.root is None else self.root / ".fabric" / "ingest-wt"
+        return ingest_worktree(env) if self.root is None else workspace_data(self.root, env) / "ingest-wt"
 
     def lock(self, env: Mapping[str, str]) -> Path:
         """One ingest at a time in a workspace: a timer can fire during a manual run, and both use one worktree."""
-        return self.inbox(env).parent / "ingest.lock"
+        return self.worktree(env).parent / "ingest.lock"
 
     def allowed(self, env: Mapping[str, str]) -> tuple[str, ...]:
         """The workspace's allow list (docs/design.md §4.5): the default's under `[publish]`, a root's in its
