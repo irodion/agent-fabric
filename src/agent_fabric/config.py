@@ -263,12 +263,6 @@ def ingest_backend(env: Mapping[str, str], root: Path | None = None) -> str:
     return read_config(env).backend(root)
 
 
-def workspace_roots(env: Mapping[str, str]) -> tuple[str, ...]:
-    """The roots of the `[[workspace]]` entries, as written (docs/design.md §4.11). ValueError where the file can't be
-    read."""
-    return read_config(env).roots
-
-
 def machine_opt_outs(env: Mapping[str, str]) -> tuple[str | None, ...]:
     """`Config.opt_outs`, from the file. ValueError where it can't be read."""
     return read_config(env).opt_outs()

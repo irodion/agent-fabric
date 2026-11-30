@@ -12,9 +12,10 @@ from pathlib import Path
 
 import pytest
 
+import agent_fabric
 from agent_fabric import agentsview_unit
 from agent_fabric.backends import Backend, Question
-from agent_fabric.cli import Result, run_in
+from agent_fabric.cli import GO_COMMANDS, Result, run_in
 from agent_fabric.context import Context
 
 PROJECT = "github.com/me/proj"
@@ -146,31 +147,59 @@ def a_stub(folder: Path, name: str, script: str) -> Path:
     return path
 
 
+@pytest.fixture(scope="session")
+def kb_go(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """kb-go, built once from the tree whose kb is under test (scripts/check.sh --red runs another's): `kb hook` runs
+    as it (docs/design.md §6)."""
+    binary = tmp_path_factory.mktemp("kb-go") / "kb-go"
+    source = Path(agent_fabric.__file__).parents[2] / "go"
+    subprocess.run(["go", "build", "-o", str(binary), "./cmd/kb-go"], cwd=source, check=True)
+    return binary
+
+
 @dataclass
 class Kb:
     home: Path
     cwd: Path
     now: datetime
+    request: pytest.FixtureRequest
     env: dict[str, str] = field(default_factory=dict)
     backend: Backend | None = None
 
+    @property
+    def kb_go(self) -> Path:
+        """Built the first time a test runs it, so that a test that doesn't needs no Go."""
+        binary: Path = self.request.getfixturevalue("kb_go")
+        return binary
+
     def __call__(self, *argv: str, stdin: str = "") -> Result:
         env = {"HOME": str(self.home), **self.env}
+        if argv[:1] and argv[0] in GO_COMMANDS:  # as kb's main hands them over
+            return self._go(argv, env, stdin)
         context = Context(env=env, cwd=self.cwd, stdin=io.StringIO(stdin), now=self.now, backend=self.backend)
         return run_in(list(argv), context)
+
+    def _go(self, argv: tuple[str, ...], env: dict[str, str], stdin: str) -> Result:
+        """A command kb-go serves, as a process: in this folder, with only this environment, PATH for git, and the
+        clock in KB_NOW, which `kb-go hook` reads."""
+        env = {"PATH": os.environ["PATH"], **env, "KB_NOW": self.now.isoformat()}
+        done = subprocess.run(
+            [str(self.kb_go), *argv], input=stdin, cwd=self.cwd, env=env, capture_output=True, text=True, check=False
+        )
+        return Result(done.returncode, done.stdout, done.stderr)
 
     def later(self, **delta: float) -> None:
         self.now += timedelta(**delta)
 
 
 @pytest.fixture
-def kb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Kb:
+def kb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Kb:
     # The system's units folder, which kb only reads, in the test's own tmp_path, so a unit there can't leak in.
     monkeypatch.setattr(agentsview_unit, "SYSTEM_UNITS", tmp_path / "etc" / "systemd" / "system")
     home = tmp_path / "home"
     cwd = home / "code" / "scratch"
     cwd.mkdir(parents=True)
-    return Kb(home=home, cwd=cwd, now=datetime(2026, 10, 31, 17, 5, 12, tzinfo=UTC))
+    return Kb(home=home, cwd=cwd, now=datetime(2026, 10, 31, 17, 5, 12, tzinfo=UTC), request=request)
 
 
 @dataclass

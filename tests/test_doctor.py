@@ -28,6 +28,7 @@ def install_kb(kb: Kb, tool_dir: Path) -> None:
     link.parent.mkdir(parents=True, exist_ok=True)
     link.unlink(missing_ok=True)
     link.symlink_to(a_command(tool_dir / "agent-fabric" / "bin" / "kb"))
+    a_command(link.parent / "kb-go")  # built by scripts/install.sh beside kb's link (docs/design.md §6)
     kb.env["PATH"] = f"{link.parent}:/usr/bin"
 
 
@@ -52,7 +53,7 @@ def rows(output: str, check: str) -> list[tuple[str, str, str]]:
 def hook_groups(agent: str) -> dict[str, list[dict[str, object]]]:
     """kb's hooks as Claude Code and Codex take them (docs/design.md §4.10)."""
     return {
-        event: [{"hooks": [{"type": "command", "command": f"kb hook {name} --agent {agent}", "timeout": 10}]}]
+        event: [{"hooks": [{"type": "command", "command": f"kb-go hook {name} --agent {agent}", "timeout": 10}]}]
         for event, name in (("SessionStart", "start"), ("Stop", "stop"))
     }
 
@@ -809,16 +810,16 @@ def test_doctor_says_when_hooks_have_not_run_yet(kb: Kb) -> None:
             ".copilot",
             ".copilot/hooks/kb.json",
             {
-                "sessionStart": [{"type": "command", "bash": "kb hook start --agent copilot", "timeoutSec": 10}],
-                "agentStop": [{"type": "command", "bash": "kb hook stop --agent copilot", "timeoutSec": 10}],
+                "sessionStart": [{"type": "command", "bash": "kb-go hook start --agent copilot", "timeoutSec": 10}],
+                "agentStop": [{"type": "command", "bash": "kb-go hook stop --agent copilot", "timeoutSec": 10}],
             },
         ),
         (
             ".cursor",
             ".cursor/hooks.json",
             {
-                "sessionStart": [{"type": "command", "command": "kb hook start --agent cursor", "timeout": 10}],
-                "stop": [{"type": "command", "command": "kb hook stop --agent cursor", "timeout": 10}],
+                "sessionStart": [{"type": "command", "command": "kb-go hook start --agent cursor", "timeout": 10}],
+                "stop": [{"type": "command", "command": "kb-go hook stop --agent cursor", "timeout": 10}],
             },
         ),
     ],
@@ -881,12 +882,30 @@ def test_fix_takes_kbs_hook_out_of_a_group_it_shares_and_keeps_the_other_handler
     )
 
 
-def test_kb_knows_its_hooks_by_the_program_and_its_first_argument(kb: Kb) -> None:
+def test_fix_moves_the_hooks_an_earlier_kb_wrote_to_kb_go(kb: Kb) -> None:
+    """They ran `kb hook`, which spends ~95 ms in Python before it hands over to kb-go (docs/design.md §6)."""
+    make_inbox(kb)
+    earlier = {
+        event: [{"hooks": [{"type": "command", "command": f"kb hook {name} --agent claude-code", "timeout": 10}]}]
+        for event, name in (("SessionStart", "start"), ("Stop", "stop"))
+    }
+    path = claude_settings(kb, {"hooks": earlier})
+
+    before = rows(kb("doctor").stdout, "hooks")
+    fixed = rows(kb("doctor", "--fix").stdout, "hooks")
+
+    assert (before, fixed, json.loads(path.read_text())["hooks"]) == (
+        [("outdated", "~/.claude/settings.json", "start and stop differ from this kb's")],
+        [("fixed", "~/.claude/settings.json", "updated start and stop")],
+        hook_groups("claude-code"),
+    )
+
+
+@pytest.mark.parametrize("program", ["/opt/kb/bin/kb", "/opt/kb/bin/kb-go"])
+def test_kb_knows_its_hooks_by_the_program_and_its_first_argument(kb: Kb, program: str) -> None:
     make_inbox(kb)
     theirs = {"hooks": [{"type": "command", "command": "kb hookshot --notify"}]}
-    by_path = {
-        "hooks": [{"type": "command", "command": "/opt/kb/bin/kb hook stop --agent claude-code", "timeout": 10}]
-    }
+    by_path = {"hooks": [{"type": "command", "command": f"{program} hook stop --agent claude-code", "timeout": 10}]}
     start = hook_groups("claude-code")["SessionStart"]
     path = claude_settings(kb, {"hooks": {"SessionStart": start, "Stop": [theirs, by_path]}})
 
@@ -1269,6 +1288,88 @@ def test_doctor_finds_the_installed_kb_in_uvs_tool_dir(kb: Kb) -> None:
     install_kb(kb, kb.home / "uv-tools")
 
     assert all_rows(kb("doctor").stdout)[0] == ("ok", "kb", "~/.local/bin/kb", "on PATH")
+
+
+def test_doctor_reports_a_kb_without_kb_go(kb: Kb) -> None:
+    """The agents' hooks run kb-go by name: scripts/install.sh builds it beside kb, and stops where it can't."""
+    make_inbox(kb)
+    (kb.home / ".local" / "bin" / "kb-go").unlink()
+
+    result = report(kb("doctor").stdout)
+
+    assert ([row for row in result["checks"] if row["check"] == "kb"], result["next"]) == (
+        [
+            {
+                "status": "problem",
+                "check": "kb",
+                "path": "~/.local/bin/kb",
+                "detail": "on PATH, but kb-go isn't, and the agents' hooks run it",
+            }
+        ],
+        [
+            {
+                "by": "user",
+                "step": "Run scripts/install.sh again with Go (https://go.dev/dl/) installed, and fix any kb-go error"
+                " it shows",
+            }
+        ],
+    )
+
+
+def test_doctor_reports_another_kb_go_that_comes_first_on_path(kb: Kb) -> None:
+    """The hooks run the first kb-go on PATH, which isn't the one scripts/install.sh builds and updates."""
+    make_inbox(kb)
+    other = a_command(kb.home / "go" / "bin" / "kb-go").parent
+    kb.env["PATH"] = f"{other}:{kb.env['PATH']}"
+
+    result = report(kb("doctor").stdout)
+
+    assert ([row for row in result["checks"] if row["check"] == "kb"], result["next"]) == (
+        [
+            {
+                "status": "problem",
+                "check": "kb",
+                "path": "~/.local/bin/kb",
+                "detail": "on PATH, but another kb-go comes first, ~/go/bin/kb-go, and the agents' hooks run it",
+            }
+        ],
+        [{"by": "user", "step": "Take ~/go/bin off PATH, or remove its kb-go: the agents' hooks would run it"}],
+    )
+
+
+def test_doctor_finds_kb_go_in_uvs_bin_folder_wherever_kb_is_linked_from(kb: Kb) -> None:
+    """install.sh puts kb-go in `uv tool dir --bin`; another link to the installed kb may come first on PATH."""
+    make_inbox(kb)
+    other = kb.home / "bin"
+    other.mkdir()
+    (other / "kb").symlink_to(kb.home / ".local" / "share" / "uv" / "tools" / "agent-fabric" / "bin" / "kb")
+    kb.env["PATH"] = f"{other}:{kb.env['PATH']}"
+
+    assert all_rows(kb("doctor").stdout)[0] == ("ok", "kb", "~/bin/kb", "on PATH")
+
+
+def test_doctor_looks_for_kb_go_where_uv_tool_bin_dir_puts_it(kb: Kb) -> None:
+    make_inbox(kb)
+    kb.env["UV_TOOL_BIN_DIR"] = str(kb.home / "tools-bin")
+
+    result = report(kb("doctor").stdout)
+
+    assert [row["detail"] for row in result["checks"] if row["check"] == "kb"] == [
+        "on PATH, but another kb-go comes first, ~/.local/bin/kb-go, and the agents' hooks run it"
+    ]
+
+
+def test_fix_writes_kb_go_hooks_whichever_kb_comes_first_on_path(kb: Kb) -> None:
+    """`uv run kb doctor --fix` in this clone puts .venv/bin first: the entries mustn't flip to `kb hook`, which
+    Codex would make the user approve again each time."""
+    make_inbox(kb)
+    venv = a_command(kb.cwd / ".venv" / "bin" / "kb").parent
+    kb.env["PATH"] = f"{venv}:{kb.env['PATH']}"
+    path = claude_settings(kb, {})
+
+    kb("doctor", "--fix")
+
+    assert json.loads(path.read_text())["hooks"] == hook_groups("claude-code")
 
 
 def test_doctor_says_how_to_put_kb_on_path_for_the_agents(kb: Kb) -> None:

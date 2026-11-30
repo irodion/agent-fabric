@@ -4,10 +4,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_fabric.config import Config, allowed_projects, ingest_backend, read_config, setting, workspace_roots
+from agent_fabric.config import Config, allowed_projects, ingest_backend, read_config, setting
 from agent_fabric.gitinfo import main_checkout
 from agent_fabric.paths import (
-    expand,
     inbox_dir,
     index_db,
     ingest_worktree,
@@ -106,22 +105,3 @@ def machine_workspaces(workspace: Workspace, env: Mapping[str, str]) -> list[Wor
         return [workspace]
     others = [other for other in workspaces_in(config) if other != workspace and other.root not in config.opted_out]
     return [workspace, *(other for other in others if other.root is None or other.root.is_dir())]
-
-
-def any_inbox(env: Mapping[str, str]) -> bool:
-    """Whether some workspace has its inbox: kb is set up on this machine. Reads only the config, never git, and a
-    config it can't read leaves the default inbox."""
-    try:
-        roots = [Workspace(expand(root, env)) for root in workspace_roots(env)]
-    except (OSError, ValueError):
-        roots = []
-    return any(workspace.inbox(env).is_dir() for workspace in (Workspace(None), *roots))
-
-
-def hook_workspace(folder: Path, env: Mapping[str, str]) -> Workspace:
-    """`workspace_of` for the hooks, which must not stop over a broken `[[workspace]]` entry: the default workspace,
-    which needs no entry, keeps its reminder (`kb note` names the error)."""
-    try:
-        return workspace_of(folder, env)
-    except (OSError, ValueError):
-        return Workspace(None)

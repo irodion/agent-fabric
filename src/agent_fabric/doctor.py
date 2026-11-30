@@ -15,13 +15,14 @@ from agent_fabric.backends import not_ours
 from agent_fabric.config import Config, read_config
 from agent_fabric.lint import findings, summary
 from agent_fabric.manifests import Manifest, unmerged
-from agent_fabric.paths import config_file, expand, tilde, uv_tool_dir
+from agent_fabric.paths import config_file, expand, tilde, uv_bin_dir, uv_tool_dir
 from agent_fabric.report import Row, render
 from agent_fabric.sandboxes import cant_read, claude_code, codex
 from agent_fabric.wikirepo import WIKI_ERRORS, Git, GitError, linked
 from agent_fabric.workspaces import Workspace, workspaces_in
 
 BRANCH_WAIT = 7  # days an ingest branch can wait for review before kb doctor says so (docs/design.md §8)
+BUILD_KB_GO = "Run scripts/install.sh again with Go (https://go.dev/dl/) installed, and fix any kb-go error it shows"
 
 
 @dataclass(frozen=True)
@@ -98,8 +99,10 @@ def _writable(folder: Path) -> bool:
 
 def _on_path(env: Mapping[str, str]) -> Row:
     """Agents run `kb` by name, so the first kb on PATH must be the one scripts/install.sh installed: uv links it
-    from ~/.local/bin to its tool folder (docs/design.md §4.10). Another, such as a virtualenv's, runs instead."""
-    found = shutil.which("kb", path=env.get("PATH", ""))
+    from ~/.local/bin to its tool folder (docs/design.md §4.10). Another, such as a virtualenv's, runs instead. Their
+    hooks run `kb-go` by name, so the first kb-go must be the one it builds in uv's bin folder (docs/design.md §6)."""
+    path = env.get("PATH", "")
+    found = shutil.which("kb", path=path)
     if found is None:
         step = "Put kb on PATH: run uv tool update-shell, then open a new terminal"
         return Row("problem", "kb", "kb", "not on PATH, where agents look for it", step=step)
@@ -110,6 +113,14 @@ def _on_path(env: Mapping[str, str]) -> Row:
         return Row(
             "problem", "kb", shown, "comes first on PATH but isn't the kb scripts/install.sh installed", step=step
         )
+    go = shutil.which("kb-go", path=path)
+    if go is None:
+        detail = "on PATH, but kb-go isn't, and the agents' hooks run it"
+        return Row("problem", "kb", shown, detail, step=BUILD_KB_GO)
+    if Path(go).parent.resolve() != uv_bin_dir(env).resolve():
+        detail = f"on PATH, but another kb-go comes first, {tilde(Path(go), env)}, and the agents' hooks run it"
+        step = f"Take {tilde(Path(go).parent, env)} off PATH, or remove its kb-go: the agents' hooks would run it"
+        return Row("problem", "kb", shown, detail, step=step)
     return Row("ok", "kb", shown, "on PATH")
 
 

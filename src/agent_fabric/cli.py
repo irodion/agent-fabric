@@ -21,8 +21,7 @@ from agent_fabric.config import HOOKS, machine_opt_outs
 from agent_fabric.context import Context
 from agent_fabric.doctor import doctor
 from agent_fabric.gitinfo import git_facts, project_id
-from agent_fabric.hooks import AGENTS, at_work
-from agent_fabric.hooks import run as run_hook
+from agent_fabric.hooks import at_work
 from agent_fabric.inbox import Inbox, Snapshot
 from agent_fabric.ingest import BUSY, Busy, Stopped, ingest
 from agent_fabric.lint import lint
@@ -104,9 +103,6 @@ def run_in(argv: list[str], ctx: Context) -> Result:
         metavar="start,stop|start|stop|none",
         help="with --fix: which hooks to install, recorded for later runs (default: both)",
     )
-    hook_cmd = commands.add_parser("hook", help="run by the agents' hooks (docs/design.md §4.10)")
-    hook_cmd.add_argument("event", choices=HOOKS)
-    hook_cmd.add_argument("--agent", choices=AGENTS, required=True)
     ingest_cmd = commands.add_parser(
         "ingest", help="file open notes on a review branch of the wiki (docs/design.md §4.7)"
     )
@@ -133,8 +129,6 @@ def run_in(argv: list[str], ctx: Context) -> Result:
         if argv[:1] and argv[0] in GO_COMMANDS:
             raise UsageError(f"kb {argv[0]} runs as kb-go, a process of its own: start it from a shell")
         args = parser.parse_args(argv)
-        if args.command == "hook":
-            return Result(0, run_hook(args.event, args.agent, ctx), "")
         if args.command in ("lint", "ingest"):
             return _wiki_command(args, ctx)
         if args.command in ("setup", "doctor"):
@@ -172,6 +166,7 @@ GO_COMMANDS = {
     "sessions": "agents' sessions in a project, newest first, from their digests",
     "catchup": "a project's open notes, last sessions and wiki page, before work on it",
     "reindex": "build the workspace's search index again from its pages",
+    "hook": "run by the agents' hooks, which call kb-go hook (docs/design.md §4.10)",
 }
 
 
@@ -624,14 +619,15 @@ def main() -> None:
 
 def _hand_to_go(argv: list[str]) -> typing.NoReturn:
     """Run `kb-go` in this process's place, with its stdin and stdout, as an MCP session needs them: the one
-    scripts/install.sh put beside this `kb`, else one on PATH."""
+    scripts/install.sh put beside this `kb`, else one on PATH. Beside it only where kb was started by a path: a bare
+    name (`python -c`'s `-c`) would look in the current folder. `kb hook` runs here from the entries an earlier
+    `kb doctor --fix` wrote, until the next one writes `kb-go hook`."""
     beside = Path(sys.argv[0]).parent / "kb-go"
     try:
-        # Only where kb was started by a path: a bare name (`python -c`'s `-c`) would look in the current folder.
-        if os.sep in sys.argv[0] and os.access(beside, os.X_OK):
-            os.execv(beside, ["kb-go", *argv])
-        os.execvp("kb-go", ["kb-go", *argv])
+        os.execvp(str(beside) if os.sep in sys.argv[0] and os.access(beside, os.X_OK) else "kb-go", ["kb-go", *argv])
     except OSError as error:
+        if argv[0] == "hook":  # an agent's hook never fails: kb doctor names the missing kb-go (docs/design.md §4.10)
+            sys.exit(0)
         why = error.strerror or error
         sys.stderr.write(f"kb: kb {argv[0]} runs kb-go, which can't be run ({why}): run scripts/install.sh again\n")
         sys.exit(1)
