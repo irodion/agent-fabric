@@ -162,8 +162,9 @@ def go_env(source: Path) -> dict[str, str]:
     """Go's settings as scripts/check.sh's go_env makes them, for `uv run pytest` alone too: in an agent's sandbox the
     real caches are read-only, so the build cache moves into TMPDIR, and the module cache too where it lacks one of
     the module's."""
-    env = os.environ | {"GOTOOLCHAIN": "local", "GOFLAGS": "-mod=readonly"}
-    tmp = Path(os.environ.get("TMPDIR", "/tmp"))
+    # GOFLAGS as check.sh set it, where it ran first: its -modcacherw goes with a module cache it moved
+    env = {"GOFLAGS": "-mod=readonly"} | os.environ | {"GOTOOLCHAIN": "local"}
+    tmp = Path(os.environ.get("TMPDIR") or "/tmp")
 
     def setting(name: str) -> Path:
         done = subprocess.run(["go", "env", name], env=env, capture_output=True, text=True, check=True)
