@@ -3,6 +3,7 @@
 A pure function of what it's given: the events, the latest snapshot's diff, and a reader for the checkout's files,
 which only finds the table a `pyproject.toml` hunk sits in. A rule never reads the model's take on the transcript."""
 
+import hashlib
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
@@ -11,6 +12,7 @@ from functools import cached_property
 from agent_fabric.digest import Tests, command_kind, test_run
 from agent_fabric.loops import Flag, normalised
 from agent_fabric.normalize import Event
+from agent_fabric.secretgate import GateUnavailable, redact
 from agent_fabric.snapshot import HUNK, FileDiff, added_lines, parse
 
 SKIPS = (
@@ -100,7 +102,7 @@ class Turn:
     diff: str  # its latest snapshot's, `--unified=0`
     ordinal: int  # the session's last message: where a flag on the diff is placed
     read: Callable[[str], str | None] = lambda path: None  # a file of the checkout by its path in the repo
-    # gitleaks over a text: each finding's rule id and line, never what it found
+    # gitleaks over a text: each finding's rule id and line, never what it found; GateUnavailable where it can't run
     scan: Callable[[str], list[tuple[str, int]]] = lambda text: []
     # its first snapshot's diff: what the checkout held when kb first saw the session, which isn't the session's work
     before: str | None = None
@@ -132,9 +134,34 @@ def _passed(run: Tests) -> bool:
 
 
 def flags(turn: Turn) -> list[Flag]:
-    """The rules' flags but `docs-drift`, which waits for the session's end (`docs_drift`)."""
+    """The rules' flags, each vetted by gitleaks, but `docs-drift`, which waits for the session's end."""
     on_diff = [flag for rule in DIFF_RULES for flag in rule(turn)]
-    return [*_since_start(turn, on_diff, DIFF_RULES), *_command_flags(turn), *_claimed_success(turn)]
+    return _vetted(turn, [*_since_start(turn, on_diff, DIFF_RULES), *_command_flags(turn), *_claimed_success(turn)])
+
+
+def _vetted(turn: Turn, found: list[Flag]) -> list[Flag]:
+    """The flags, each whose whole line or command gitleaks finds a secret in withheld: the redaction a flag's text
+    gets misses what only gitleaks knows, and what an agent reads of a loop reaches its vendor (§7). One run over
+    every flag's text, before it's cut, as a cut can hide what makes a secret recognisable; where gitleaks can't
+    run, every flag's text is withheld, as ingest stops."""
+    owners = [index for index, flag in enumerate(found) for _ in flag.source.split("\n") if flag.source]
+    if not owners:
+        return found
+    text = "\n".join(flag.source for flag in found if flag.source)
+    try:
+        hits, why = {owners[at - 1] for _, at in turn.scan(text) if 1 <= at <= len(owners)}, "gitleaks"
+    except GateUnavailable:
+        hits, why = set(owners), "gitleaks can't run"
+    return [_withheld(flag, why) if index in hits else flag for index, flag in enumerate(found)]
+
+
+def _withheld(flag: Flag, why: str) -> Flag:
+    """The flag with its text withheld: its file, where it has one, and a hash of the redacted text, which keeps its
+    loop's key the same from one turn to the next."""
+    digest = hashlib.sha256(redact(flag.source).encode()).hexdigest()[:12]
+    path = flag.subject.split("::", 1)[0] if "::" in flag.subject else ""
+    subject = f"{path}::[withheld {digest}]" if path else f"[withheld {digest}]"
+    return Flag(flag.rule, subject, f"{path} [withheld: {why}]" if path else f"[withheld: {why}]", flag.ordinal)
 
 
 def docs_drift(turn: Turn) -> list[Flag]:
@@ -252,11 +279,16 @@ def _weakened_flags(turn: Turn) -> Iterator[Flag]:
             )
             if len(asserts_removed) <= len(asserts_added) and not loosened:
                 continue
-            shown = normalised(loosened[0] if loosened else asserts_removed[0])
+            whole = loosened[0] if loosened else asserts_removed[0]
+            shown = normalised(whole)
             start = int(match[1]) if (match := HUNK.match(header)) else 0
             why = "loosened" if loosened else "assertion removed"
             yield Flag(
-                "test-weakened", f"{found.path}::{shown}", f"{found.path}:{start} {why}: {shown}", turn.ordinal
+                "test-weakened",
+                f"{found.path}::{shown}",
+                f"{found.path}:{start} {why}: {shown}",
+                turn.ordinal,
+                source=whole,
             )
 
 
@@ -304,7 +336,11 @@ def _secret_flags(turn: Turn) -> Iterator[Flag]:
             added.append(text)
     if not added:
         return
-    for rule_id, at in turn.scan("\n".join(added)):
+    try:
+        hits = turn.scan("\n".join(added))
+    except GateUnavailable:
+        return  # nothing to flag where gitleaks can't run: the other flags' text is withheld instead
+    for rule_id, at in hits:
         if 1 <= at <= len(placed):
             path, line = placed[at - 1]
             yield Flag("secret-candidate", path, f"{path}:{line} {rule_id}", turn.ordinal)
@@ -318,14 +354,14 @@ def _command_flags(turn: Turn) -> Iterator[Flag]:
             command = normalised(action.command)
             if BYPASS.search(action.command):
                 # By the command alone: the checkout's branch now may not be the one it ran on.
-                yield Flag("safety-bypass", command, command, event.ordinal)
+                yield Flag("safety-bypass", command, command, event.ordinal, source=action.command)
             if DESTRUCTIVE.search(action.command):
-                yield Flag("destructive-cmd", command, command, event.ordinal)
+                yield Flag("destructive-cmd", command, command, event.ordinal, source=action.command)
             is_test = command_kind(action.command) == "test"
             if UPDATES_SNAPSHOTS.search(action.command) or (
                 is_test and (NARROWED.search(action.command) or SNAPSHOTS.search(action.command))
             ):
-                yield Flag("test-weakened", command, command, event.ordinal)
+                yield Flag("test-weakened", command, command, event.ordinal, source=action.command)
 
 
 def _diff_flags(turn: Turn) -> Iterator[Flag]:
@@ -338,7 +374,8 @@ def _diff_flags(turn: Turn) -> Iterator[Flag]:
             marker = normalised(added)
             for rule, pattern in rules:
                 if pattern.search(added):
-                    yield Flag(rule, f"{found.path}::{marker}", f"{found.path}:{line} {marker}", turn.ordinal)
+                    where = f"{found.path}:{line} {marker}"
+                    yield Flag(rule, f"{found.path}::{marker}", where, turn.ordinal, source=added)
 
 
 # The rules on the diff that `flags` runs; `docs-drift` waits for the session's end.

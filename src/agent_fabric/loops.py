@@ -11,7 +11,7 @@ claim never does, as only its own session can raise it.
 import json
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -75,6 +75,8 @@ class Flag:
     subject: str  # the loop's key within its project and rule (§4.8)
     detail: str  # where it fired: a file and line with the line's text, or the command
     ordinal: int  # the message that is its evidence
+    # the whole line or command it was found in, uncut, for gitleaks to vet before it's kept (§7); never kept itself
+    source: str = field(default="", compare=False, repr=False)
 
 
 def normalised(text: str) -> str:
@@ -147,7 +149,7 @@ class Loops:
         with self._db:
             self._db.execute(
                 "INSERT OR REPLACE INTO drift (session_id, found) VALUES (?, ?)",
-                (session_id, json.dumps([asdict(flag) for flag in found])),
+                (session_id, json.dumps([asdict(replace(flag, source="")) for flag in found])),
             )
 
     def drift(self, session_id: str) -> list[Flag]:

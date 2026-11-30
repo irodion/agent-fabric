@@ -207,14 +207,15 @@ class Digester:
             return []
 
     def _scan(self, text: str) -> list[tuple[str, int]]:
-        """gitleaks for `secret-candidate`; where it can't run, the rule finds nothing, and says why once."""
+        """gitleaks for the rules: `secret-candidate`, and the vetting of every flag's text. Where it can't run, it
+        says why once and raises, so that the flags' text is withheld (§7)."""
         try:
             return findings(text, self._env)
         except GateUnavailable as error:
             if str(error) != self._gate_said:
-                log.warning("secret-candidate is off: %s", error)
+                log.warning("gitleaks can't run: secret-candidate is off, and flags' text is withheld: %s", error)
                 self._gate_said = str(error)
-            return []
+            raise
 
     def _workspace(self, session: Tracked, row: sqlite3.Row) -> Workspace:
         """Found once, while its folder is likeliest still there: a worktree removed when its session ends would

@@ -986,6 +986,8 @@ not yet seen in a session):
 - A session's last claim is checked only in the step that reads its end; where that step fails, as on its source
   not answering, the claim isn't recorded, as no change reads that session again. A failing read of its stored
   `docs-drift` alone costs only those.
+- A test run and an edit in one message count the run as after the edit, as a Codex script edits then tests; one
+  that tests, then edits, backs a later claim it shouldn't (Codex review).
 
 **SLM.** llama-server on the Arc iGPU (SYCL or Vulkan backend, decided by the spike benchmark), Gemma 4 E4B Q4_K_M
 (fallback E2B or Qwen3.5-4B), `cache_prompt` on, one request in flight per session, coalesce while busy. If
@@ -1606,10 +1608,13 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   sandboxes, so a note is not tamper-proof; that is acceptable for advice that is checked before it becomes canon.
   Content screening doesn't catch a plain false note (arXiv 2608.21230: it refused 0 of 360), so the ref evidence and
   my review are the defence, and nobody has measured how well that works.
-- Loops and flags (§4.8) quote what an agent wrote or ran: a marked line, a command, a test's name. Each is redacted
-  and cut to 300 characters before it's kept, and `kb loops` and `open_loops` list them under an untrusted header
-  between markers drawn new for each answer. `secret-candidate` keeps a rule's id and a file and line, never the
-  text. A loop's key holds its workspace, and `kb loops` lists only the current folder's. The rules read a file of the
+- Loops and flags (§4.8) quote what an agent wrote or ran: a marked line, a command, a test's name. gitleaks reads
+  each flag's whole line or command first, in one run per snapshot, before it's cut; a flag it finds a secret in
+  keeps only its file, its rule and a hash of its redacted text, which keeps its loop's key, and where gitleaks can't
+  run every flag's text is withheld so, as ingest stops (found by Codex review, 2026-11-30: a GitLab token in a TODO
+  passed the redaction's patterns). The rest is redacted and cut to 300 characters before it's kept, and `kb loops`
+  and `open_loops` list them under an untrusted header between markers drawn new for each answer.
+  `secret-candidate` keeps a rule's id and a file and line, never the text. A loop's key holds its workspace, and `kb loops` lists only the current folder's. The rules read a file of the
   session's checkout only to find a `pyproject.toml` hunk's table and to take in its untracked files: a regular file
   inside the repo by a path with no link along it, opened so that a swap can't redirect it, up
   to 1 MB, as a repo can hold a link to `~/.ssh`. An agent can't close a loop: kb-go has no such
