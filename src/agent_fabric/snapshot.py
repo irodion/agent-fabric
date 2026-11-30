@@ -57,6 +57,7 @@ REPO_VARIABLES = frozenset(
 # What would change the diff's form: context lines instead of `--unified=0`, another program making it.
 DIFF_VARIABLES = frozenset({"GIT_DIFF_OPTS", "GIT_EXTERNAL_DIFF"})
 CHANGE = re.compile(r"(?:@@ |Binary files |new file mode |deleted file mode |old mode |Submodule )")
+HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,\d+)? @@")  # a hunk's head, with where it starts in the new file
 ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
 
@@ -67,6 +68,17 @@ class FileDiff:
     removed: int
     lines: tuple[str, ...]  # its hunks: `@@` lines, and lines added (`+`) and removed (`-`)
     deleted: bool = False  # the file is gone (`+++ /dev/null`), not only emptied
+
+
+def added_lines(found: FileDiff) -> Iterator[tuple[int, str]]:
+    """Each line the file's diff adds, without its `+`, with its number in the new file, from the hunks' heads."""
+    line = 0
+    for text in found.lines:
+        if match := HUNK.match(text):
+            line = int(match[1])
+        elif text.startswith("+"):
+            yield line, text[1:]
+            line += 1
 
 
 @dataclass(frozen=True)
@@ -90,16 +102,12 @@ class Snapshot:
 
 def read_file(top: Path, path: str) -> str | None:
     """A file of the checkout by its path in the repo, as the observer's rules read one to take in an untracked file
-    or find a `pyproject.toml` table: "" where nothing is there, None where what's there can't be read. Only a
-    regular file inside `top` by a path with no link along it, up to MAX_FILE bytes: a repo can hold a link to
-    `~/.ssh` (docs/design.md §7)."""
+    or find a `pyproject.toml` table; None where nothing readable is there. Only a regular file inside `top` by a
+    path with no link along it, up to MAX_FILE bytes: a repo can hold a link to `~/.ssh` (docs/design.md §7)."""
     relative = Path(path)
     if relative.is_absolute() or ".." in relative.parts or not path:
         return None
-    target = top / relative
-    if not os.path.lexists(target):
-        return ""
-    opened = _open_regular(target, Path(os.path.realpath(top)) / relative)
+    opened = _open_regular(top / relative, Path(os.path.realpath(top)) / relative)
     if opened is None:
         return None
     with opened:

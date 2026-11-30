@@ -22,6 +22,11 @@ from agent_fabric.paths import (
 class Workspace:
     root: Path | None  # None: the default workspace
 
+    @property
+    def key(self) -> str:
+        """How `state.db` names it, in the digests' and loops' `workspace` column: its root, '' for the default."""
+        return str(self.root) if self.root else ""
+
     def inbox(self, env: Mapping[str, str]) -> Path:
         return inbox_dir(env) if self.root is None else self.root / ".fabric" / "inbox"
 
