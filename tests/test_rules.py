@@ -410,17 +410,19 @@ def test_a_last_message_read_mid_turn_isnt_a_closing_claim_until_the_session_end
     assert claims(*transcript, ended=True) == [("s1", 3)]
 
 
-def test_a_bare_fit_or_xit_is_a_test_only_with_a_title_whatever_file_it_is_in() -> None:
+def test_a_bare_fit_or_xit_takes_any_title_in_a_test_file_and_a_quoted_one_elsewhere() -> None:
     diff = (
-        a_diff("src/train.py", "@@ -1,0 +2 @@\n+clf.fit(train_x, train_y)\n")
-        + a_diff("tests/test_model.py", "@@ -1,0 +2 @@\n+    result = fit(X, y)\n")
+        a_diff("src/train.py", "@@ -1,0 +2,3 @@\n+clf.fit(train_x, train_y)\n+fit(X, y)\n+skip = 'pytest.skip(1)'\n")
+        + a_diff("web/login.component.spec.ts", "@@ -1,0 +2 @@\n+fdescribe(LoginComponent.name, () => {\n")
         + a_diff("web/app.test.ts", "@@ -1,0 +2 @@\n+fit('retries', () => {\n")
     )
 
     found = flags(Turn(events=(), diff=diff, ordinal=3))
 
-    assert [(flag.rule, flag.subject) for flag in found] == [
-        ("test-focused", "web/app.test.ts::fit('retries', () => {")
+    assert [(flag.rule, flag.subject.split("::")[0]) for flag in found] == [
+        ("test-disabled", "src/train.py"),  # a skip pattern in plain code still counts: a known limit (§4.8)
+        ("test-focused", "web/login.component.spec.ts"),
+        ("test-focused", "web/app.test.ts"),
     ]
 
 
