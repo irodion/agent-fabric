@@ -355,3 +355,16 @@ def test_an_edit_and_a_passing_run_in_one_message_back_a_claim() -> None:
     script = Event("s1", 2, T0, "assistant", None, None, None, (edit, run))  # a Codex code-mode script
 
     assert claims(a_message(1, "user", "fix it"), script, a_message(3, "assistant", "All tests pass.")) == []
+
+
+def test_with_nothing_on_the_diff_the_first_snapshot_isnt_scanned_again() -> None:
+    scanned: list[str] = []
+
+    def scan(text: str) -> list[tuple[str, int]]:
+        scanned.append(text)
+        return []
+
+    before = a_diff("notes.md", "@@ -0,0 +1 @@\n+API_KEY = 'x'\n", new=True)
+
+    assert flags(Turn(events=(), diff="", ordinal=1, before=before, scan=scan)) == []
+    assert scanned == []

@@ -947,7 +947,9 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
   the first snapshot is the first that loaded, which isn't the session's start where that one failed, and a first
   diff cut at its 2 MB leaves out what's past the cut; `secret-candidate` keeps a file's first finding per session,
   and gitleaks runs twice at each snapshot, on the diff and on the first snapshot's, which is the same each time,
-  while a session whose turn end and end come in one batch has its transcript read twice;
+  while a session whose turn end and end come in one batch has its transcript read twice; a checkout with an
+  uncommitted docs edit when the session starts leaves the surfaces it already had uncommitted (an option, an
+  environment variable) unfiltered, so the session can get a false `docs-drift` loop to dismiss;
   `kb loops` reads `state.db` as immutable while no `-wal` is beside it, which a fabricd starting during the read could
   tear; outside git, `kb loops` names the project by its folder while the tracker files a session there under
   agentsview's name for it, so a folder's own loops need `--project` with that name; a test file moved (`git mv`,
