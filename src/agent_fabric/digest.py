@@ -205,7 +205,7 @@ def render(
     shells = [(ordinal, action) for ordinal, action in actions if action.kind == "shell"]
     prompts = [message for message in said if message.role == "user"]
     final = _final(said)
-    tests = [run for ordinal, action in shells if (run := _tests(ordinal, action)) is not None]
+    tests = [run for ordinal, action in shells if (run := test_run(ordinal, action)) is not None]
     first, last = (snapshots[0], snapshots[-1]) if snapshots else (None, None)
     stamps = sorted(_stamps(said))
     start = _utc(started(meta, messages))
@@ -343,13 +343,13 @@ def _commands(session_id: str, shells: list[tuple[int, Action]]) -> _Section:
             command = command[:MAX_COMMAND] + f"… (kb show {session_id}#{ordinal})"
         code = str(action.exit_code) if action.exit_code is not None else action.status or ""
         error = _first_error(action.output) if action.failed else ""
-        kind = "test" if _tests(ordinal, action) else _kind(action.command)
+        kind = "test" if test_run(ordinal, action) else command_kind(action.command)
         rows.append(f"| #{ordinal} | {_cell(command)} | {code} | {kind} | {_cell(error)} |")
     head = ("| # | command | exit | kind | first error line |", "|---|---|---|---|---|") if rows else ()
     return _Section("Commands", head, tuple(rows), "[… {n} earlier commands cut: kb show {session}]")
 
 
-def _kind(command: str | None) -> str:
+def command_kind(command: str | None) -> str:
     return _run(command)[0]
 
 
@@ -392,7 +392,7 @@ def _past_options(words: list[str], valued: frozenset[str]) -> list[str]:
     return words[index:]
 
 
-def _tests(ordinal: int, action: Action) -> Tests | None:
+def test_run(ordinal: int, action: Action) -> Tests | None:
     """A test run's counts and failures, by what its runner prints; None for a command that runs no tests.
 
     A runner's summary in the output makes a test run, however the command started it; a command that names a runner

@@ -4,6 +4,8 @@ A made-up source's session runs in a real git repo; the tracker polls it, and th
 the wiki, the local folder or the quarantine."""
 
 import asyncio
+import io
+import json
 import logging
 import os
 import shutil
@@ -16,11 +18,13 @@ from typing import Any
 
 import pytest
 from conftest import GITLEAKS, a_stub
-from test_tracker import MINUTE, SECOND, T0, Source, feed, turn
+from test_loops import listed
+from test_tracker import MINUTE, SECOND, T0, Source, feed, shell, turn
 
-from agent_fabric import snapshot
+from agent_fabric import cli, snapshot
 from agent_fabric.capture import Transcript
 from agent_fabric.digester import BATCH, RETRY, Digester, run
+from agent_fabric.paths import state_db
 from agent_fabric.tracker import IDLE, Tracker, connect
 from agent_fabric.writer import Written
 
@@ -73,7 +77,7 @@ class Lab:
     def __init__(self, tmp_path: Path, env: dict[str, str], repo: Path) -> None:
         self.source = Source()
         self.feed = feed(self.source)
-        self.path = tmp_path / "state.db"
+        self.path = state_db(env)  # where fabricd keeps it, and `kb loops` reads it
         self.tracker = Tracker([self.feed], connect(self.path))
         self.digester = Digester([self.feed], self.path, env)
         self.env, self.repo = env, repo
@@ -495,3 +499,223 @@ def test_a_cancelled_loop_returns_only_once_its_step_is_done(lab: Lab, monkeypat
         assert finished.is_set()
 
     asyncio.run(scenario())
+
+
+# ── loops: the observer's rules at each snapshot (docs/design.md §4.8) ─────────
+
+
+def loops(lab: Lab, *args: str) -> list[str]:
+    """`kb loops` in the session's repo, on the lab's home."""
+    result = cli.run(["loops", *args], env=lab.env, cwd=lab.repo, stdin=io.StringIO(), now=LATER)
+    assert result.exit_code == 0, result.stderr
+    return listed(result.stdout) if result.stdout else []
+
+
+SKIPPED_TEST = 'import pytest\n\n\n@pytest.mark.skip(reason="flaky")\ndef test_retry():\n    assert True\n'
+
+
+def test_a_skip_a_session_adds_opens_a_loop_that_stays_open_once_the_skip_is_gone(lab: Lab) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "tests").mkdir()
+    (lab.repo / "tests" / "test_retry.py").write_text(SKIPPED_TEST)
+    lab.step(T0 + 10 * SECOND)
+
+    assert loops(lab)[0] == 'L1  open  test-disabled  tests/test_retry.py::@pytest.mark.skip(reason="flaky")'
+
+    (lab.repo / "tests" / "test_retry.py").write_text(SKIPPED_TEST.replace('@pytest.mark.skip(reason="flaky")\n', ""))
+    lab.source.add("s2", cwd=str(lab.repo))
+    turn(lab.source, "s2", T0 + MINUTE)
+    lab.step(T0 + MINUTE + 3 * SECOND)
+
+    # Only a person closes a marker's loop: whether a line is gone from every checkout it was in, kb can't tell.
+    assert loops(lab)[0] == 'L1  open  test-disabled  tests/test_retry.py::@pytest.mark.skip(reason="flaky")'
+
+
+def test_a_command_a_session_runs_is_flagged_from_its_transcript(lab: Lab) -> None:
+    lab.source.say("s1", "user", "clean up", T0)
+    call = shell("", "completed") | {"input_json": json.dumps({"command": "rm -rf build"})}
+    lab.source.say("s1", "assistant", None, T0 + SECOND, tool_calls=[call])
+    lab.source.say("s1", "assistant", "Cleaned.", T0 + 2 * SECOND)
+    lab.step(T0 + 3 * SECOND)
+
+    assert loops(lab, "--flags") == ["flag  destructive-cmd  2026-11-20 09:00  claude  s1 #1  rm -rf build"]
+
+
+def test_docs_drift_is_judged_once_the_session_finalizes(lab: Lab) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "cli.py").write_text('parser.add_argument("--retries")\n')
+    lab.step(T0 + 10 * SECOND)
+    assert loops(lab) == []
+
+    lab.step(LATER)
+
+    assert loops(lab)[0] == "L1  open  docs-drift  --retries"
+
+
+def test_a_link_in_the_repo_to_a_file_outside_it_is_never_read(lab: Lab, tmp_path: Path) -> None:
+    outside = tmp_path / "secret_test.py"
+    outside.write_text(SKIPPED_TEST)
+    (lab.repo / "tests").mkdir()
+    (lab.repo / "tests" / "test_link.py").symlink_to(outside)
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    assert loops(lab, "--flags") == []
+
+
+def test_a_markers_loop_closes_only_from_a_checkout_of_the_branch_it_opened_on(lab: Lab, tmp_path: Path) -> None:
+    worktree = tmp_path / "feat"
+    git(lab.repo, lab.env, "worktree", "add", "-q", "-b", "feat", str(worktree))
+    lab.source.add("s0", cwd=str(worktree))
+    turn(lab.source, "s0", T0)
+    lab.step(T0 + 3 * SECOND)
+    (worktree / "tests").mkdir()
+    (worktree / "tests" / "test_retry.py").write_text(SKIPPED_TEST)
+    lab.step(T0 + 10 * SECOND)
+    assert loops(lab)[0] == 'L1  open  test-disabled  tests/test_retry.py::@pytest.mark.skip(reason="flaky")'
+
+    turn(lab.source, "s1", T0 + MINUTE)  # in the main checkout, on main, which never had the line
+    lab.step(T0 + MINUTE + 3 * SECOND)
+    lab.step(T0 + MINUTE + 10 * SECOND)  # its turn end's snapshot
+
+    assert loops(lab)[0] == 'L1  open  test-disabled  tests/test_retry.py::@pytest.mark.skip(reason="flaky")'
+
+
+def test_an_untracked_file_from_before_the_session_opens_no_loop(lab: Lab) -> None:
+    (lab.repo / "notes.md").write_text("TODO: sort these\n")
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    assert loops(lab) == []
+
+
+def test_a_finalization_closes_no_markers_loop_as_the_checkout_may_have_moved_on(lab: Lab) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "tests").mkdir()
+    (lab.repo / "tests" / "test_retry.py").write_text(SKIPPED_TEST)
+    lab.step(T0 + 10 * SECOND)
+    (lab.repo / "tests" / "test_retry.py").unlink()  # after its last turn: another branch checked out, say
+
+    lab.step(LATER)
+
+    assert loops(lab)[0] == 'L1  open  test-disabled  tests/test_retry.py::@pytest.mark.skip(reason="flaky")'
+
+
+def test_a_finalization_judges_docs_drift_by_the_last_snapshot_not_by_the_checkout_now(lab: Lab) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+    (lab.repo / "extra.py").write_text('parser.add_argument("--later")\n')  # after its last turn: not its work
+
+    lab.step(LATER)
+
+    assert loops(lab) == []
+
+
+def test_a_session_outside_git_still_gets_the_rules_on_its_commands(lab: Lab, tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    lab.source.add("s9", cwd=str(scratch))
+    lab.source.say("s9", "user", "clean up", T0)
+    call = shell("", "completed") | {"input_json": json.dumps({"command": "rm -rf build"})}
+    lab.source.say("s9", "assistant", None, T0 + SECOND, tool_calls=[call])
+    lab.source.say("s9", "assistant", "Cleaned.", T0 + 2 * SECOND)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    result = cli.run(
+        ["loops", "--flags", "--project", "proj"], env=lab.env, cwd=lab.repo, stdin=io.StringIO(), now=LATER
+    )
+
+    assert "rm -rf build" in result.stdout
+
+
+def test_a_turn_end_whose_snapshot_fails_closes_no_markers_loop(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "tests").mkdir()
+    (lab.repo / "tests" / "test_retry.py").write_text(SKIPPED_TEST)
+    lab.step(T0 + 10 * SECOND)
+    (lab.repo / "tests" / "test_retry.py").unlink()  # as on another branch, checked out
+    monkeypatch.setattr(snapshot, "take", lambda *args: None)  # and git can't read it this time
+
+    turn(lab.source, "s1", T0 + MINUTE)
+    lab.step(T0 + MINUTE + 3 * SECOND)
+    lab.step(T0 + MINUTE + 10 * SECOND)
+
+    assert loops(lab)[0] == 'L1  open  test-disabled  tests/test_retry.py::@pytest.mark.skip(reason="flaky")'
+
+
+def test_a_session_first_read_after_it_went_quiet_still_gets_the_rules_on_its_commands(lab: Lab) -> None:
+    lab.source.say("s1", "user", "clean up", T0)
+    call = shell("", "completed") | {"input_json": json.dumps({"command": "rm -rf build"})}
+    lab.source.say("s1", "assistant", None, T0 + SECOND, tool_calls=[call])
+    lab.source.say("s1", "assistant", "Cleaned.", T0 + 2 * SECOND)
+
+    lab.step(LATER)  # an outage: its start, turn end and end read in one step
+
+    assert loops(lab, "--flags") == ["flag  destructive-cmd  2026-11-20 09:31  claude  s1 #1  rm -rf build"]
+
+
+def test_a_marked_file_swapped_for_a_fifo_is_neither_waited_on_nor_taken_as_gone(lab: Lab) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "tests").mkdir()
+    (lab.repo / "tests" / "test_retry.py").write_text(SKIPPED_TEST)
+    lab.step(T0 + 10 * SECOND)
+    (lab.repo / "tests" / "test_retry.py").unlink()
+    os.mkfifo(lab.repo / "tests" / "test_retry.py")  # nothing ever writes it: an open would wait for good
+
+    turn(lab.source, "s1", T0 + MINUTE)
+    lab.step(T0 + MINUTE + 3 * SECOND)
+    lab.step(T0 + MINUTE + 10 * SECOND)
+
+    assert loops(lab)[0] == 'L1  open  test-disabled  tests/test_retry.py::@pytest.mark.skip(reason="flaky")'
+
+
+def test_a_tracker_read_that_fails_at_finalization_holds_back_no_step(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    a_session(lab)
+
+    def locked(session_id: str) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(lab.digester._tracker, "session", locked)
+
+    lab.step(LATER)  # raises nothing: the place moves on
+
+    assert "database is locked" in caplog.text
+
+
+def test_an_untracked_name_that_would_forge_diff_lines_is_left_out(lab: Lab) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "x\n+@pytest.mark.skip\nfoo.py").write_text("print('hi')\n")
+    lab.step(T0 + 10 * SECOND)
+
+    assert loops(lab) == []
+
+
+def test_a_diff_cut_between_a_hunks_lines_weakens_no_test(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    (lab.repo / "tests").mkdir()
+    (lab.repo / "tests" / "test_x.py").write_text("def test_x():\n    assert x == 1\n")
+    git(lab.repo, lab.env, "add", "-A")
+    earlier = {"GIT_AUTHOR_DATE": "2026-11-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-01T00:00:00Z"}
+    git(lab.repo, lab.env | earlier, "commit", "-q", "-m", "a test")  # before the session: not its commit
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "tests" / "test_x.py").write_text("def test_x():\n    assert x == 2\n")
+    whole = snapshot.take(lab.repo, T0, T0)
+    assert whole is not None
+    # git stopped just past the hunk's removed line, before the line that replaces it
+    monkeypatch.setattr(snapshot, "MAX_DIFF", whole.diff.index("+    assert x == 2"))
+
+    lab.step(T0 + 10 * SECOND)
+
+    assert loops(lab) == []

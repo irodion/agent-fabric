@@ -6,10 +6,10 @@
 Three parts are built: agent notes (`kb note`, `inbox`, `doctor`, `hook` and the `kb-note` skill), notes into the wiki
 (`kb ingest`, `kb lint`), and the CI that builds and vets agentsview. The agentsview adapter, the first piece of
 capture, is built too, with Copilot CLI's and Cursor CLI's own readers, the normalizer, the tracker, the digester, and
-`fabricd`, which runs the last two. `kb mcp`, in Go, serves `list_notes`, `get_page`, `search`, `list_sessions` and
-`catchup`, with `kb show`, `kb search`, `kb sessions`, `kb catchup` and `kb reindex` as their twins; `open_loops` waits
-for the panel. The rest of the design,
-including fabricd's panel and the other `kb` commands, is still a plan (§9 has the phases).
+`fabricd`, which runs the last two. The observer's rules run in the digester and keep open loops in `state.db`, with
+`kb loops` and `kb loop close`. `kb mcp`, in Go, serves `list_notes`, `get_page`, `search`, `list_sessions`,
+`catchup` and `open_loops`, with `kb show`, `kb search`, `kb sessions`, `kb catchup` and `kb reindex` as their twins.
+The rest of the design, including fabricd's panel and the other `kb` commands, is still a plan (§9 has the phases).
 
 The design holds decisions, their reasons and dated findings from real agent runs. Details live in code and tests,
 which cite it by section. Read the section before changing what it covers:
@@ -17,6 +17,7 @@ which cite it by section. Read the section before changing what it covers:
 - §4.6, §4.7: wiki pages, `kb ingest`, `kb lint`
 - §4.10: notes, how a note is signed, the hooks, `kb doctor`
 - §4.1: the agentsview pin, its build, the vet gate
+- §4.8: the observer's rules and open loops, `kb loops`
 - §7: anything that reaches an agent's prompt or leaves the machine
 - §10: testing in a real agent, and where each agent records what a hook did
 
@@ -133,6 +134,13 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   list and gitleaks; it commits in the wiki's own checkout, the user's too, only while that is clean on `main`.
   `digester.Digester` follows the tracker's changes from its own place in `state.db`: snapshots at a session's start
   and turn ends, and its digest written at each finalization, retried while it can't be.
+- **Rules and loops.** `rules.flags` is §4.8's rules but `docs-drift`, which `rules.docs_drift` gives for a
+  session's end; each is a pure function of a session's events and its snapshot's diff (with its untracked files,
+  `snapshot.with_untracked`), given a reader for the checkout's files (`snapshot.read_file`, which follows no link)
+  and gitleaks. The digester runs the transcript's rules at each change it follows and the checkout's on each
+  snapshot it takes, and `loops.Loops` keeps the flags and the loops they open, close and reopen in `state.db`. It imports
+  nothing of capture's, so `cli.py` lists them (`kb loops`) without loading pydantic; kb-go's `open_loops` and
+  `catchup` run `kb loops`.
 - **kb-go.** The part of kb written in Go, in `go/` (§6): `cmd/kb-go` is the binary, `internal/cli.Run` its entry,
   and `kb` hands it the commands in `cli.GO_COMMANDS` by exec, the `kb-go` beside it first. `internal/kbmcp` is `kb
   mcp` (§4.9); what Go doesn't read yet it asks the Python `kb` beside `kb-go`, so `list_notes` is `kb inbox`, and a
