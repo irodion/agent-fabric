@@ -23,10 +23,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
 
-from agent_fabric import digest, snapshot, writer
+from agent_fabric import digest, normalize, rules, snapshot, writer
 from agent_fabric.capture import CaptureError
 from agent_fabric.config import read_config
-from agent_fabric.secretgate import GateUnavailable
+from agent_fabric.loops import Loops, Seen
+from agent_fabric.secretgate import GateUnavailable, findings
 from agent_fabric.snapshot import Snapshot
 from agent_fabric.tracker import IDLE, POLL, Change, Feed, Tracked, Tracker, connect
 from agent_fabric.wikirepo import GitError
@@ -65,14 +66,17 @@ class Digester:
         tracker's."""
         self._idle = idle
         self._db = connect(db)
+        self._loops = Loops(self._db)
         try:
             self._db.executescript(SCHEMA)
+            self._loops.create()
         except BaseException:
             self._db.close()
             raise
         self._tracker = Tracker(feeds, self._db)  # only read: the sessions and their changes
         self._feeds = {feed.name: feed for feed in feeds}
         self._env = env
+        self._gate_said: str | None = None  # why gitleaks couldn't scan, logged once
 
     def step(self, now: datetime) -> list[writer.Written]:
         """Follow the changes recorded since the last step, then write what's due."""
@@ -111,14 +115,20 @@ class Digester:
                 self._snapshot(session_id, now)
             except Exception:  # one session's mustn't hold the place, and every digest after it, back
                 log.exception("snapshot of %s failed", session_id)
+        finalized = list(dict.fromkeys(change.session_id for _, change in changes if change.kind == "finalized"))
+        for session_id in finalized:  # the rules on the whole session, and the drift its last snapshot found
+            try:
+                session = self._tracker.session(session_id)
+                if session is not None and session.state != "active":
+                    self._observe(session, now, None, finalized=True)
+            except Exception:  # one session's mustn't hold the place, and every digest after it, back
+                log.exception("the rules on %s at its end failed", session_id)
         with self._db:
-            for _, change in changes:
-                if change.kind == "finalized":
-                    self._db.execute(
-                        "UPDATE digests SET due = 1, retry_at = NULL, failures = 0, error = NULL"
-                        " WHERE session_id = ?",
-                        (change.session_id,),
-                    )
+            for session_id in finalized:
+                self._db.execute(
+                    "UPDATE digests SET due = 1, retry_at = NULL, failures = 0, error = NULL WHERE session_id = ?",
+                    (session_id,),
+                )
             self._db.execute("INSERT OR REPLACE INTO digester (id, place) VALUES (1, ?)", (changes[-1][0],))
 
     def _snapshot(self, session_id: str, now: datetime) -> None:
@@ -133,15 +143,68 @@ class Digester:
         # longer its alone, as a later session may have changed it. The test is the tracker's own.
         idle = now - min(session.active_at, session.changed_at) >= self._idle
         if session.state != "active" or idle or session.cwd is None or not Path(session.cwd).is_dir():
+            self._observe(session, now, None)  # its transcript is still its own
             return
         taken = snapshot.take(Path(session.cwd), now, datetime.fromisoformat(row["first_seen"]))
-        if taken is None:
-            return  # outside git, or git couldn't read it: the next turn end tries again
-        with self._db:
-            self._db.execute(
-                "UPDATE digests SET first = COALESCE(first, ?), last = ? WHERE session_id = ?",
-                (_dump(taken), _dump(taken), session_id),
+        if taken is not None:  # else outside git, or git couldn't read it: the next turn end tries again
+            with self._db:
+                self._db.execute(
+                    "UPDATE digests SET first = COALESCE(first, ?), last = ? WHERE session_id = ?",
+                    (_dump(taken), _dump(taken), session_id),
+                )
+        self._observe(session, now, taken)
+
+    def _observe(self, session: Tracked, now: datetime, taken: Snapshot | None, *, finalized: bool = False) -> None:
+        """The observer's rules (docs/design.md §4.8). Those on the transcript, read again whole, run every time;
+        those on the checkout only on a snapshot this step took, `taken`, against the session's first, as what the
+        checkout held then isn't the session's: a stored one may show another branch than the checkout's now. At its
+        end the `docs-drift` flags its last snapshot found are raised too. One that fails is logged, and holds back
+        neither its digest nor the others."""
+        feed, row = self._feeds.get(session.feed), self._row(session.id)
+        if feed is None or row is None:
+            return
+        try:
+            first = _stored(row, "first")
+            if first is None and row["first"] is not None:
+                taken = None  # its start can't be told from its work: no rule on the diff, rather than blame it all
+            workspace = self._workspace(session, row)
+            meta = feed.source.session(session.id)
+            said = [message for message in feed.source.messages(session.id, 0).messages if not message.is_system]
+            found = normalize.events(meta, said)
+            top = taken.top if taken else None
+            not_its = frozenset(first.untracked) if first else frozenset()
+            turn = rules.Turn(
+                events=found,
+                diff=snapshot.with_untracked(taken, leave_out=not_its) if taken else "",
+                ordinal=found[-1].ordinal if found else 0,
+                read=(lambda path: snapshot.read_file(top, path)) if top else (lambda path: None),
+                scan=self._scan,
+                before=snapshot.whole_files(first) if first else None,
+                not_its=not_its,
             )
+            seen = Seen(
+                session.id,
+                session.agent,
+                str(workspace.root) if workspace.root else DEFAULT,
+                session.project,
+                passed=rules.passing_run(found),
+            )
+            raised = [*rules.flags(turn), *(self._loops.drift(session.id) if finalized else ())]
+            self._loops.observe(seen, raised, now)
+            if taken is not None:
+                self._loops.keep_drift(session.id, rules.docs_drift(turn))
+        except Exception:
+            log.exception("the rules on %s failed", session.id)
+
+    def _scan(self, text: str) -> list[tuple[str, int]]:
+        """gitleaks for `secret-candidate`; where it can't run, the rule finds nothing, and says why once."""
+        try:
+            return findings(text, self._env)
+        except GateUnavailable as error:
+            if str(error) != self._gate_said:
+                log.warning("secret-candidate is off: %s", error)
+                self._gate_said = str(error)
+            return []
 
     def _workspace(self, session: Tracked, row: sqlite3.Row) -> Workspace:
         """Found once, while its folder is likeliest still there: a worktree removed when its session ends would
@@ -278,12 +341,17 @@ def _unexpected(error: Exception) -> bool:
 
 def _snapshots(row: sqlite3.Row) -> list[Snapshot]:
     """The stored snapshots that still load: one stored by a version whose `Snapshot` differs is left out."""
-    found = []
-    for column in ("first", "last"):
-        if row[column] is not None:
-            with suppress(KeyError, TypeError, ValueError):
-                found.append(_load(row[column]))
-    return found
+    return [found for column in ("first", "last") if (found := _stored(row, column)) is not None]
+
+
+def _stored(row: sqlite3.Row, column: str) -> Snapshot | None:
+    """The snapshot in that column; None where there's none, or it doesn't load."""
+    if row[column] is None:
+        return None
+    try:
+        return _load(row[column])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _dump(taken: Snapshot) -> str:
@@ -292,12 +360,14 @@ def _dump(taken: Snapshot) -> str:
         "at": taken.at.isoformat(),
         "worktree": str(taken.worktree) if taken.worktree else None,
         "main": str(taken.main) if taken.main else None,
+        "top": str(taken.top) if taken.top else None,
     }
     return json.dumps(values)
 
 
 def _load(text: str) -> Snapshot:
     values = json.loads(text)
+    values.setdefault("top", None)  # stored before snapshots named their repo's top
     for field in fields(Snapshot):
         if isinstance(values[field.name], list):
             values[field.name] = tuple(values[field.name])
@@ -305,5 +375,6 @@ def _load(text: str) -> Snapshot:
         "at": datetime.fromisoformat(values["at"]),
         "worktree": Path(values["worktree"]) if values["worktree"] else None,
         "main": Path(values["main"]) if values["main"] else None,
+        "top": Path(values["top"]) if values["top"] else None,
     }
     return Snapshot(**values)

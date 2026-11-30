@@ -878,12 +878,12 @@ on the final message. It never fires on the model's reading of the transcript. E
 
 | Rule | Subject | Closes when |
 |---|---|---|
-| `test-disabled`, `test-focused` | `path::test_name` (enclosing test function, or `it`/`test` title) | the marker is gone from that test in a later snapshot |
-| `test-weakened` | `path::test_name` | dismissal only (needs judgement) |
-| `lint-suppressed`, `debt-marker` | `path` + the marked line's text, whitespace-normalised, without line number (lines move) | that text is gone from the file |
-| `safety-bypass` | normalised command + branch | dismissal only |
-| `claimed-success` | session id | a later test run in the project passes |
-| `docs-drift` | project + changed surface (option name, env var, schema file) | a later session changes docs, or dismissal |
+| `test-disabled`, `test-focused` | `path` + the marked line's text, as for `lint-suppressed` (decided 2026-11-30, below) | dismissal (decided 2026-11-30, below) |
+| `test-weakened` | `path` + the removed or loosened assertion, or the removed test's name | dismissal only (needs judgement) |
+| `lint-suppressed`, `debt-marker` | `path` + the marked line's text, whitespace-normalised, without line number (lines move) | dismissal (decided 2026-11-30, below) |
+| `safety-bypass` | normalised command (not the branch, decided 2026-11-30, below) | dismissal only |
+| `claimed-success` | session id | a later test run in the session passes (decided 2026-11-30, below) |
+| `docs-drift` | project + changed surface (option name, env var, schema file) | dismissal (decided 2026-11-30, below) |
 
 When the same key shows up again, from any session or agent, the new evidence attaches to the existing loop
 instead of opening a duplicate. A closed key that reappears reopens its loop. Loops live in `state.db` (`id`,
@@ -892,6 +892,68 @@ the SLM through `flag_reasons`. It must be a verbatim quote from the transcript,
 match. The SLM may also *suggest* a loop for a deferral that has no code marker ("I'll add the migration later").
 A suggestion shows greyed out in the panel and becomes a loop only when I confirm it. The SLM never opens or closes
 loops on its own.
+
+**Rules and loops, built (2026-11-30), before the panel.** The digester runs the rules (`rules.py`) at a session's
+start, each turn end and its finalization. Those on the transcript (commands, claims), read again whole, run every
+time, even for a session first read once it's quiet, as after an outage, or outside git. Those on the checkout run
+only on a snapshot that step took, as a stored one may show another branch than the checkout's now. `docs-drift`
+waits for the end: each snapshot keeps the drift it finds, and finalization raises the last of it, reading nothing
+then, as the checkout may have moved on. The diff
+counts the untracked files the session made, each read as a new file, as a session's new test file is where its skips
+go. What the checkout held when the session was first seen isn't its: a flag its first snapshot's diff shows too is
+left out, and so are the files untracked then, even once staged, whose edits the session isn't blamed for nor seen
+making. Every flag is kept in `state.db` (`loops.py`), once per session, rule and subject (a claim once per message),
+as the diff shows a marker at each turn end; a loop's evidence is its key's flags. The key carries the workspace as
+well, so one repo cloned into two keeps two sets. Closing automatically needs facts across sessions that the snapshots
+don't hold (which checkout, which branch, when), and a wrong close hides a real flag while a loop left open costs one
+dismissal. Six review rounds kept finding wrong closes for markers, so only `claimed-success` closes by itself, from
+its own session's transcript, and every other loop waits for a person (2026-11-30). Where the plan left a choice:
+
+- A marker's loop (`test-disabled`, `test-focused`, `lint-suppressed`, `debt-marker`) is named by its file and its
+  marked line, whitespace-normalised, the test rules' too rather than by the test the marker is in: naming the test
+  takes reading the file, which can fail, and one marker would then be two loops. Two tests with one identical skip
+  line in a file share a loop. It closes only by dismissal: whether a line is gone from every checkout and branch it
+  was in is more than a session's snapshot shows, and closing on what one checkout shows kept closing loops whose
+  marker was still elsewhere. Until the panel, loops of fixed markers wait in `kb loops` for `kb loop close`.
+- `claimed-success` fires on each turn's closing message (an answer that calls no tool, followed by a prompt or by
+  nothing), by its wording ("all tests pass", "the fix is complete", "ready to merge"), when the last test run before
+  it failed, gave no result, came before the last edit, or never ran; a run in the same message as the edit, as a
+  Codex script edits then tests, counts as after it. Only a passing last run after the claim, in its
+  own session, closes it, rather than one anywhere in the project: another session's tests, on another branch or from
+  before the claim, say nothing of this one's work. Its next false claim reopens it, unless it was dismissed.
+- `docs-drift` closes only by dismissal: a docs change, in this session or another, doesn't say the surface is
+  documented. Repeats attach to the loop of their surface.
+- `test-weakened` fires in test files only, per hunk; a removed test takes its assertions with it, so it's one flag.
+  A file that adds as many tests as it removes renamed them; a test moved to another file still counts as removed.
+- `debt-marker` leaves out stub returns: no pattern for one is quiet enough. It takes `NotImplementedError`,
+  `todo!()`, `unimplemented!()` and "not implemented".
+- `ci-config-edit` counts `pyproject.toml` only where a hunk sits in a checker's table (`[tool.ruff…]`, mypy,
+  pyright, pylint, coverage, pytest), found in the file as it is now.
+- `secret-candidate` runs gitleaks once over every added line and keeps the rule's id and the file and line, never
+  the text. Where gitleaks can't run, the rule finds nothing and fabricd logs why, once.
+- `safety-bypass` is named by its command alone: the branch a snapshot shows later may not be the one it ran on,
+  and a session that switched branches would open the same bypass again for each.
+- A session's rules run over its whole transcript each time, so its old flag says nothing new: a loop closed or
+  dismissed reopens on another session's flag, a dismissed claim never, as only its own session raises one. The
+  flags are recorded before a claim's loop is closed, so a claim and the passing run after it, read at once, leave
+  it closed. `reason` stays empty until the SLM.
+- A diff git stopped at its 2 MB leaves out the file it was cut in, whose kept half of a hunk would read as lines
+  removed with none added. A session whose first snapshot is stored but won't load gets no rule on its diff, rather
+  than every change in the checkout blamed on it.
+- A marked line or a command is redacted whole before it's cut to 200 characters, as a cut can hide what makes a
+  secret recognisable.
+- Known limits, left as they are until the panel shows whether they matter: the first snapshot's flags leave out a
+  later flag of the same rule and subject, so a session's second `# TODO: x` beside an uncommitted one isn't its;
+  the first snapshot is the first that loaded, which isn't the session's start where that one failed, and a first
+  diff cut at its 2 MB leaves out what's past the cut; `secret-candidate` keeps a file's first finding per session;
+  `kb loops` reads `state.db` as immutable while no `-wal` is beside it, which a fabricd starting during the read could
+  tear; outside git, `kb loops` names the project by its folder while the tracker files a session there under
+  agentsview's name for it, so a folder's own loops need `--project` with that name; a test file moved (`git mv`,
+  which the snapshot sees as one file deleted and one added) counts as deleted; and the first snapshot's
+  `ci-config-edit` is found by today's `pyproject.toml`, whose tables may have moved, which affects only a flag that
+  opens no loop.
+
+Until the panel, `kb loops --flags` lists the flags of the rules that open no loop.
 
 **SLM.** llama-server on the Arc iGPU (SYCL or Vulkan backend, decided by the spike benchmark), Gemma 4 E4B Q4_K_M
 (fallback E2B or Qwen3.5-4B), `cache_prompt` on, one request in flight per session, coalesce while busy. If
@@ -992,8 +1054,12 @@ those under `## Superseded`, each a claim's title, the first 40 of them, for `ge
 cut through, as a claim's text without its source would read as unchecked (code review, 2026-11-27: four rounds of
 cutting by lines kept finding pages they cut wrong); each part says when it has nothing, and the sessions why where
 the index can't be read, as in a sandbox with none yet. Digests carry no summary, so a session is its row, and its
-digest is a `get_page` away. Open loops come with the panel (§4.8): until then, catchup says they aren't kept yet. Not
-yet: the inbox's notes in search (`list_notes` lists them), and the trigram table for paths, commands and errors.
+digest is a `get_page` away. `open_loops`, `kb loops` and `kb loop close` are built (2026-11-30): kb-go runs `kb
+loops`, as `list_notes` runs `kb inbox`, so `state.db` has one reader, its writer, until fabricd's port (§6), and
+catchup gives its answer as the project's open loops, or why it couldn't. `kb loops` lists the project's open loops in
+the current folder's workspace, each with its evidence (`--all`: closed and dismissed ones too; `--flags`: the latest
+flags of the rules that open none). `kb loop close` dismisses one. Not yet: the inbox's notes in search (`list_notes`
+lists them), and the trigram table for paths, commands and errors.
 
 Registration (manual, once): Codex `~/.codex/config.toml` `[mcp_servers.kb]`, Cursor `~/.cursor/mcp.json`, VS Code
 user `mcp.json`; each gets `kb` and `agentsview` (`mcp --profile memory --server http://127.0.0.1:<port>`, §4.1).
@@ -1508,6 +1574,14 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   sandboxes, so a note is not tamper-proof; that is acceptable for advice that is checked before it becomes canon.
   Content screening doesn't catch a plain false note (arXiv 2608.21230: it refused 0 of 360), so the ref evidence and
   my review are the defence, and nobody has measured how well that works.
+- Loops and flags (§4.8) quote what an agent wrote or ran: a marked line, a command, a test's name. Each is redacted
+  and cut to 300 characters before it's kept, and `kb loops` and `open_loops` list them under an untrusted header
+  between markers drawn new for each answer. `secret-candidate` keeps a rule's id and a file and line, never the
+  text. A loop's key holds its workspace, and `kb loops` lists only the current folder's. The rules read a file of the
+  session's checkout only to find a `pyproject.toml` hunk's table and to take in its untracked files: a regular file
+  inside the repo by a path with no link along it, opened so that a swap can't redirect it, up
+  to 1 MB, as a repo can hold a link to `~/.ssh`. An agent can't close a loop: kb-go has no such
+  tool, and its sandbox can't write `state.db`; an agent run with no sandbox could, with `kb loop close`.
 - SLM tools: none at first. Read-only tools may follow, such as reading the project's docs or `kb search`, with
   these limits: read-only; paths limited to the project root and `~/wiki`; secret-looking files denied (`.env*`,
   `*.pem`, `id_*`, `*credentials*`); size caps; no shell, no network. Tool output is untrusted, like the
@@ -1599,8 +1673,9 @@ neither agentsview nor fabricd, so a one-week trial in one or two projects runs 
 real model on 2026-11-12; their daily timer followed (§5), and `kb lint`'s summary check comes with `kb prune`. Then
 CI with the `vet` gate for this repo; the agentsview pin bumped to v0.46.1 (2026-11-19, §4.1); adapter,
 normalizer and tracker (built); digester (the rendering, git snapshots, the writer with allow list/redaction/gate/commit, and the loop over the tracker's changes, built; turn-end drafts come with the panel); `fabricd` running the tracker and the digester, and its unit (built), for the CLI agents: agentsview for Claude Code
-and Codex, and their own readers for Copilot CLI and Cursor CLI (built); wiki repo skeleton; `kb mcp` with its CLI twins, in Go (built, but `open_loops`, which waits for the panel); a prototype session
-for the panel layout, then the panel with rules only (incl. open loops and carry-over).
+and Codex, and their own readers for Copilot CLI and Cursor CLI (built); wiki repo skeleton; `kb mcp` with its CLI twins, in Go (built); the rules and open loops, with `kb loops` and
+`open_loops` (built, 2026-11-30); a prototype session for the panel layout, then the panel with rules only (incl.
+carry-over).
 
 **Go port.** Alongside phase 1 and after it, in §6's order; each step lands when the Go piece passes the same tests
 and replaces the Python one.

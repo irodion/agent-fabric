@@ -51,6 +51,12 @@ def redact(text: str) -> str:
 
 def scan(text: str, env: Mapping[str, str]) -> list[str]:
     """The ids of the gitleaks rules the text trips, never the secrets themselves."""
+    return sorted({rule for rule, _ in findings(text, env)})
+
+
+def findings(text: str, env: Mapping[str, str]) -> list[tuple[str, int]]:
+    """Each gitleaks finding in the text: its rule's id and its line, counted from 1; never the secret itself. A
+    report with no line gives 0."""
     home = Path(env["HOME"])
     try:
         done = subprocess.run(
@@ -69,7 +75,7 @@ def scan(text: str, env: Mapping[str, str]) -> list[str]:
     if done.returncode != 0:
         raise GateUnavailable(f"gitleaks exited {done.returncode}")
     try:
-        findings = json.loads(done.stdout)
-        return sorted({finding["RuleID"] for finding in findings})
-    except (ValueError, TypeError, KeyError) as e:
+        report = json.loads(done.stdout)
+        return [(str(finding["RuleID"]), int(finding.get("StartLine") or 0)) for finding in report]
+    except (ValueError, TypeError, KeyError, AttributeError) as e:
         raise GateUnavailable("gitleaks gave a report that can't be read") from e

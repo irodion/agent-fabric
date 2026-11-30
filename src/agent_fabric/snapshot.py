@@ -13,16 +13,19 @@ snapshots. A snapshot is taken when a session is first seen and at each of its t
 
 import os
 import re
+import stat
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 TIMEOUT = 20.0
 MAX_DIFF = 2_000_000  # bytes read of a diff; a generated file can make one of any size, so git stops past it
 MAX_COMMITS = 500
+MAX_FILE = 1_000_000  # bytes of a file the observer's rules read
 SAFE = ("-c", "core.quotepath=off", "-c", "core.fsmonitor=false")
 CHANGED = ("--no-renames", "--ignore-submodules=dirty")
 DIFF = ("--no-color", *CHANGED, "-p", "--unified=0")
@@ -63,6 +66,7 @@ class FileDiff:
     added: int
     removed: int
     lines: tuple[str, ...]  # its hunks: `@@` lines, and lines added (`+`) and removed (`-`)
+    deleted: bool = False  # the file is gone (`+++ /dev/null`), not only emptied
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,98 @@ class Snapshot:
     commits: tuple[str, ...]  # `<short sha> <subject>` committed since the session was first seen, oldest first
     commits_unlisted: int  # made since then too, but older than the MAX_COMMITS listed
     uncommitted: bool  # the working tree differs from HEAD, or has untracked files
+    top: Path | None = None  # the repo's top folder, which the diff's paths start from
+
+
+def read_file(top: Path, path: str) -> str | None:
+    """A file of the checkout by its path in the repo, as the observer's rules read one to take in an untracked file
+    or find a `pyproject.toml` table: "" where nothing is there, None where what's there can't be read. Only a
+    regular file inside `top` by a path with no link along it, up to MAX_FILE bytes: a repo can hold a link to
+    `~/.ssh` (docs/design.md §7)."""
+    relative = Path(path)
+    if relative.is_absolute() or ".." in relative.parts or not path:
+        return None
+    target = top / relative
+    if not os.path.lexists(target):
+        return ""
+    opened = _open_regular(target, Path(os.path.realpath(top)) / relative)
+    if opened is None:
+        return None
+    with opened:
+        try:
+            return opened.read(MAX_FILE).decode(errors="replace")
+        except OSError:
+            return None
+
+
+def _open_regular(target: Path, expected: Path) -> BinaryIO | None:
+    """`target` open, where it's the regular file at `expected`, up to MAX_FILE bytes, reached by no link. The agent
+    works in the same folder and can swap the file, or a folder on its way, meanwhile: it's opened without following
+    a link or waiting on a FIFO, then checked to be a regular file whose path, as the system names what was opened,
+    is the one resolved."""
+    try:
+        # Resolved, it's the same path under the resolved top: no link from the top down to the file itself.
+        if Path(os.path.realpath(target)) != expected:
+            return None
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    opened = os.fdopen(fd, "rb")
+    try:
+        found = os.fstat(fd)
+        same = stat.S_ISREG(found.st_mode) and _opened_path(fd, expected) == expected
+        fits = found.st_size <= MAX_FILE
+    except OSError:
+        same = fits = False
+    if not (same and fits):
+        opened.close()
+        return None
+    return opened
+
+
+def _opened_path(fd: int, expected: Path) -> Path:
+    """Where the open file is, as Linux names it in /proc; elsewhere, where /proc isn't, the path checked before."""
+    try:
+        return Path(os.readlink(f"/proc/self/fd/{fd}"))
+    except OSError:
+        return expected if not Path("/proc/self/fd").is_dir() else Path()
+
+
+def whole_files(taken: Snapshot) -> str:
+    """The snapshot's diff, each file's whole: where git was stopped at MAX_DIFF, the file it was cut in is left out,
+    as the half of a hunk it kept would read as lines removed with none added."""
+    diff = taken.diff
+    if taken.diff_cut:
+        last = diff.rfind("\ndiff --git ")  # at a line's start: a changed line can hold the words too
+        diff = diff[: last + 1] if last >= 0 else ""
+    return diff if diff.endswith("\n") or not diff else diff + "\n"
+
+
+def with_untracked(taken: Snapshot, leave_out: Iterable[str] = ()) -> str:
+    """The snapshot's diff of whole files, with each untracked file it can read as a new file, every line added:
+    `diff-index` leaves them out, and a session's new test file is where its skips are. Up to MAX_DIFF bytes in all.
+    `leave_out` names untracked files that aren't the session's, as they were there when it was first seen."""
+    diff = whole_files(taken)
+    parts, size = [diff], len(diff.encode())
+    if taken.top is None:
+        return diff
+    skipped = set(leave_out)
+    for path in (name for name in taken.untracked if name not in skipped):
+        if not path.isprintable() or '"' in path or "\\" in path:  # git would quote it: as is, it'd forge diff lines
+            continue
+        text = read_file(taken.top, path)
+        if not text or "\0" in text:  # gone, empty, not a regular file inside the repo, or a binary one
+            continue
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        part = f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+        part += f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines) if lines else ""
+        size += len(part.encode())
+        if size > MAX_DIFF:
+            break
+        parts.append(part)
+    return "".join(parts)
 
 
 def take(cwd: Path, at: datetime, since: datetime) -> Snapshot | None:
@@ -142,6 +238,7 @@ def take(cwd: Path, at: datetime, since: datetime) -> Snapshot | None:
         commits=tuple(subject for _, subject in commits[-MAX_COMMITS:]),
         commits_unlisted=max(len(commits) - MAX_COMMITS, 0),
         uncommitted=bool(untracked or since_head),
+        top=top,
     )
 
 
@@ -163,22 +260,24 @@ def parse(diff: str) -> list[FileDiff]:
 
 @dataclass(frozen=True)
 class _Found(FileDiff):
-    changed: bool
+    changed: bool = False
 
 
 def _files(diff: str) -> Iterator[_Found]:
-    path, lines, changed = "", list[str](), False
+    path, lines, changed, deleted = "", list[str](), False, False
     header = False
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
             if path:
-                yield _found(path, lines, changed)
-            path, lines, changed, header = _git_header_path(line), [], False, True
+                yield _found(path, lines, changed, deleted)
+            path, lines, changed, deleted, header = _git_header_path(line), [], False, False, True
         elif header and line.startswith("+++ ") and line != "+++ /dev/null":
             path = _unquote(line[4:].removesuffix("\t")).removeprefix("b/")  # a tab ends a name with a space
         elif header and line.startswith("--- ") and line != "--- /dev/null":
             path = _unquote(line[4:].removesuffix("\t")).removeprefix("a/")
         else:
+            if header and line.startswith("deleted file mode "):
+                deleted = True
             if CHANGE.match(line):
                 changed = True
             if line.startswith("@@ "):
@@ -186,13 +285,13 @@ def _files(diff: str) -> Iterator[_Found]:
             if not header:
                 lines.append(line)
     if path:
-        yield _found(path, lines, changed)
+        yield _found(path, lines, changed, deleted)
 
 
-def _found(path: str, lines: list[str], changed: bool) -> _Found:
+def _found(path: str, lines: list[str], changed: bool, deleted: bool) -> _Found:
     added = sum(line.startswith("+") for line in lines)
     removed = sum(line.startswith("-") for line in lines)
-    return _Found(path, added, removed, tuple(lines), changed)
+    return _Found(path, added, removed, tuple(lines), deleted, changed)
 
 
 def _git_header_path(line: str) -> str:

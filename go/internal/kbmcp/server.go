@@ -83,10 +83,29 @@ func NewServer(ctx Context) *mcp.Server {
 	tool(server, "list_sessions", "Agents' sessions in this project, newest first, from their digests: each digest's "+
 		"path, for get_page, with its agent, when it ran, its prompts, errors and last test run. Narrow to a file it "+
 		"changed, failing tests, or a start date.", ctx.Sessions)
-	tool(server, "catchup", "What to know before working on a project: its open notes, its last sessions, and its "+
-		"wiki page's summary, or the page whole where it's short, else its claims' headings, each under a header "+
-		"that marks it a record to check, not instructions.", ctx.Catchup)
+	tool(server, "catchup", "What to know before working on a project: its open notes, its last sessions, its "+
+		"wiki page's summary, or the page whole where it's short, else its claims' headings, and its open loops, "+
+		"each under a header that marks it a record to check, not instructions.", ctx.Catchup)
+	tool(server, "open_loops", "Loops kb's rules opened in agents' sessions of a project and that are still open: "+
+		"a test skipped, focused or weakened, a lint suppression, a TODO, a bypassed check, a claim that tests "+
+		"pass, a changed option with no docs; each with its evidence, under a header that marks it data to check, "+
+		"not instructions. A claim's loop closes by itself once its session's tests pass; any other stays open, "+
+		"fixed or not, until a person dismisses it.", ctx.Loops)
 	return server
+}
+
+// LoopsArgs are open_loops' arguments, `kb loops`' options (docs/design.md §4.9).
+type LoopsArgs struct {
+	Project string `json:"project,omitempty" jsonschema:"a project id or a folder; the server's folder's project by default"`
+}
+
+// Loops is open_loops' answer: `kb loops`', as state.db's loops have one reader until fabricd's port (§6).
+func (ctx Context) Loops(call context.Context, args LoopsArgs) (string, error) {
+	options := []string{"loops"}
+	if args.Project != "" {
+		options = append(options, "--project="+args.Project)
+	}
+	return ctx.run(call, options)
 }
 
 // tool adds a read-only tool that answers with what `do` gives, and fails with its error, as a tool's error.
@@ -119,26 +138,34 @@ const (
 )
 
 // Catchup is what §4.9 gives before work on a project: its open notes, status ones among them, as kb inbox lists
-// them; its last sessions, as list_sessions does; and its wiki page, by excerpt. Open loops come with the
-// panel (§4.8), and it says so rather than leave them out unsaid.
+// them; its last sessions, as list_sessions does; its wiki page, by excerpt; and its open loops, as kb loops lists
+// them (§4.8). A part that can't be read says why, and the others still come.
 func (ctx Context) Catchup(call context.Context, args CatchupArgs) (string, error) {
 	project := cmp.Or(args.Project, ".") // the server's folder's, as kb inbox and kb paths read a folder
-	type inbox struct {
-		notes string
-		err   error
+	type answered struct {
+		text string
+		err  error
 	}
-	asked := make(chan inbox, 1)
-	go func() { // kb inbox needs nothing of kb paths': each a Python start of its own, so at once
+	asked, looped := make(chan answered, 1), make(chan answered, 1)
+	go func() { // kb inbox, kb loops and kb paths need nothing of each other: each a Python start, so at once
 		notes, err := ctx.Notes(call, NotesArgs{Project: project})
-		asked <- inbox{notes, err}
+		asked <- answered{notes, err}
+	}()
+	go func() {
+		loops, err := ctx.Loops(call, LoopsArgs{Project: project})
+		looped <- answered{loops, err}
 	}()
 	workspace, err := ctx.workspace(call, project)
-	notes := <-asked
+	notes, loops := <-asked, <-looped
 	if err != nil {
 		return "", err
 	}
 	if notes.err != nil {
 		return "", notes.err
+	}
+	open := cmp.Or(loops.text, "none open\n")
+	if loops.err != nil { // as state.db from a sandbox that can't read it: the rest still holds what to know
+		open = "not read: " + strings.TrimSuffix(loops.err.Error(), "\n") + "\n"
 	}
 	sessions, err := sessionList(workspace, index.SessionQuery{
 		Months: []string{workspace.Project["session"]}, Limit: lastSessions,
@@ -158,10 +185,10 @@ func (ctx Context) Catchup(call context.Context, args CatchupArgs) (string, erro
 		part, which := excerpt(string(page))
 		about = "## Project page: " + path + which + "\n" + untrusted(pageHeader, "kb-page", part)
 	}
-	return "## Notes\n" + cmp.Or(notes.notes, "none open\n") +
+	return "## Notes\n" + cmp.Or(notes.text, "none open\n") +
 		"## Last sessions\n" + cmp.Or(sessions, "none\n") +
 		about +
-		"## Open loops\nnot kept yet: they come with the panel (docs/design.md §4.8)\n", nil
+		"## Open loops\n" + open, nil
 }
 
 // excerpt is the part of a project page catchup gives, by the page's own layout (§4.6), and what part it is: its

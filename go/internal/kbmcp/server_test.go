@@ -1069,3 +1069,48 @@ func TestSearchReadsTheWikisCopyOnceTheLocalOneIsGoneThoughBothAreOfOneSizeAndTi
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestOpenLoopsIsKbLoopsInTheServersFolderForTheProjectAsked(t *testing.T) {
+	folder := t.TempDir()
+	ctx := kbmcp.Context{KB: stub(t, ""), Cwd: folder}
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{nil, folder + "\n[loops]\n"},
+		{map[string]any{"project": "--all"}, folder + "\n[loops]\n[--project=--all]\n"},
+	} {
+		result := call(t, ctx, "open_loops", c.args)
+		if got := text(t, result); result.IsError || got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}
+
+func TestOpenLoopsThatKbLoopsCantReadIsAToolErrorWithItsReason(t *testing.T) {
+	kb := stub(t, "echo 'kb: can'\\''t read ~/.local/share/agent-fabric/state.db: disk I/O error' >&2\nexit 1\n")
+	result := call(t, kbmcp.Context{KB: kb, Cwd: t.TempDir()}, "open_loops", nil)
+	if got := text(t, result); !result.IsError || !strings.Contains(got, "disk I/O error") {
+		t.Fatalf("got %q (error: %v)", got, result.IsError)
+	}
+}
+
+func TestCatchupGivesTheProjectsOpenLoopsAsKbLoopsListsThem(t *testing.T) {
+	kb := stub(t, "")
+	got := text(t, call(t, kbmcp.Context{KB: kb, Cwd: t.TempDir()}, "catchup", map[string]any{"project": "github.com/me/app"}))
+
+	_, loops, found := strings.Cut(got, "## Open loops\n")
+	if !found || !strings.Contains(loops, "[loops]\n[--project=github.com/me/app]\n") {
+		t.Fatalf("no kb loops under the open loops in %q", got)
+	}
+}
+
+func TestCatchupWhereKbLoopsFailsStillGivesTheRestAndSaysWhy(t *testing.T) {
+	kb := stub(t, "if [ \"$1\" = loops ]; then echo 'kb: no such table' >&2; exit 1; fi\n")
+	got := text(t, call(t, kbmcp.Context{KB: kb, Cwd: t.TempDir()}, "catchup", map[string]any{"project": "p"}))
+	for _, want := range []string{"## Notes\n", "## Open loops\nnot read: kb: no such table\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+}
