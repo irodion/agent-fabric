@@ -234,8 +234,9 @@ FAILED_RUN = "===== 1 failed, 4 passed in 0.20s ====="
 PASSED_RUN = "===== 5 passed in 0.20s ====="
 
 
-def claims(*events: Event) -> list[tuple[str, int]]:
-    found = flags(Turn(events=events, diff="", ordinal=events[-1].ordinal))
+def claims(*events: Event, ended: bool = True) -> list[tuple[str, int]]:
+    """The claims flagged in a transcript; by default read at the session's end, where its last message closed it."""
+    found = flags(Turn(events=events, diff="", ordinal=events[-1].ordinal, ended=ended))
     return [(flag.subject, flag.ordinal) for flag in found if flag.rule == "claimed-success"]
 
 
@@ -395,3 +396,35 @@ def test_a_negated_claim_isnt_a_claim() -> None:
         )
         == []
     )
+
+
+def test_a_last_message_read_mid_turn_isnt_a_closing_claim_until_the_session_ends() -> None:
+    transcript = (
+        an_edit(1),
+        a_command(2, "uv run pytest", exit_code=1, output=FAILED_RUN),
+        a_message(3, "assistant", "All tests pass now, let me commit."),  # its tool call may not be written yet
+    )
+
+    assert claims(*transcript, ended=False) == []
+    assert claims(*transcript, a_message(4, "user", "go on"), ended=False) == [("s1", 3)]
+    assert claims(*transcript, ended=True) == [("s1", 3)]
+
+
+def test_skip_and_focus_patterns_count_only_in_test_files() -> None:
+    diff = a_diff("src/train.py", "@@ -1,0 +2,2 @@\n+clf.fit(train_x, train_y)\n+skip = 'pytest.skip(1)'\n") + a_diff(
+        "web/app.test.ts", "@@ -1,0 +2 @@\n+fit('retries', () => {\n"
+    )
+
+    found = flags(Turn(events=(), diff=diff, ordinal=3))
+
+    assert [(flag.rule, flag.subject) for flag in found] == [
+        ("test-focused", "web/app.test.ts::fit('retries', () => {")
+    ]
+
+
+def test_markers_in_prose_files_open_no_loop() -> None:
+    diff = a_diff(
+        "docs/design.md", "@@ -1,0 +2,2 @@\n+Quote `# noqa` and `todo!()` here.\n+# TODO: explain\n"
+    ) + a_diff("NOTES.txt", "@@ -1,0 +2 @@\n+FIXME later\n")
+
+    assert flags(Turn(events=(), diff=diff, ordinal=3)) == []

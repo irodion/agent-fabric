@@ -914,9 +914,12 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
   takes reading the file, which can fail, and one marker would then be two loops. Two tests with one identical skip
   line in a file share a loop. It closes only by dismissal: whether a line is gone from every checkout and branch it
   was in is more than a session's snapshot shows, and closing on what one checkout shows kept closing loops whose
-  marker was still elsewhere. Until the panel, loops of fixed markers wait in `kb loops` for `kb loop close`.
-- `claimed-success` fires on each turn's closing message (an answer that calls no tool, followed by a prompt or by
-  nothing), by its wording ("all tests pass", "the fix is complete", "ready to merge"), unless "not" or "n't" comes
+  marker was still elsewhere. Until the panel, loops of fixed markers wait in `kb loops` for `kb loop close`. The
+  marker rules leave out docs and prose (`*.md`, `*.rst`, `*.txt`, `docs/`), which quote markers, and
+  `test-disabled` and `test-focused` count only in test files, where a `skip(` or a `fit(` is a test's.
+- `claimed-success` fires on each turn's closing message (an answer that calls no tool, followed by a prompt, or the
+  session's last message once it has finalized, as a transcript read mid-turn can end on the text an agent writes
+  before its next tool call: so a session's last claim shows after the idle delay), by its wording ("all tests pass", "the fix is complete", "ready to merge"), unless "not" or "n't" comes
   just before it in its sentence, when the last test run before it failed, passed no test (all skipped or
   deselected, or no result, as `pytest --help`), came before the last edit, or never ran; a run in the same message
   as the edit, as a Codex script edits then tests, counts as after it. It goes by wording alone, so other ways of
@@ -926,7 +929,8 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
 - `docs-drift` closes only by dismissal: a docs change, in this session or another, doesn't say the surface is
   documented. Repeats attach to the loop of their surface.
 - `test-weakened` fires in test files only, per hunk; a removed test takes its assertions with it, so it's one flag.
-  A file that adds as many tests as it removes renamed them; a test moved to another file still counts as removed.
+  A file that adds at least as many tests as it removes renamed them, as a removed test beside new ones can't be told
+  from a rename and an addition; a test moved to another file still counts as removed.
 - `debt-marker` leaves out stub returns: no pattern for one is quiet enough. It takes `NotImplementedError`,
   `todo!()`, `unimplemented!()` and "not implemented".
 - `ci-config-edit` counts `pyproject.toml` only where a hunk sits in a checker's table (`[tool.ruff…]`, mypy,
@@ -960,6 +964,10 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
   opens no loop.
 
 Until the panel, `kb loops --flags` lists the flags of the rules that open no loop.
+
+The patterns are a first cut. Each code review round of this work found more of their false positives (`clf.fit(`
+read as a focused test, markers quoted in docs), so they're tuned from real runs rather than by review: a false
+positive seen in a session goes here as a dated finding with its pattern's fix.
 
 **SLM.** llama-server on the Arc iGPU (SYCL or Vulkan backend, decided by the spike benchmark), Gemma 4 E4B Q4_K_M
 (fallback E2B or Qwen3.5-4B), `cache_prompt` on, one request in flight per session, coalesce while busy. If

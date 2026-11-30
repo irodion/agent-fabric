@@ -17,7 +17,7 @@ SKIPPED = re.compile(
     r"pytest\.mark\.(?:skip|xfail)|pytest\.skip\(|@unittest\.skip|\b(?:it|test|describe)\.(?:skip|todo)\("
     r"|\bx(?:it|describe)\(|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|@Disabled\b|@Ignore\b"
 )
-FOCUSED = re.compile(r"\b(?:it|test|describe|context)\.only\(|\bf(?:it|describe)\(")
+FOCUSED = re.compile(r"\b(?:it|test|describe|context)\.only\(|(?<![\w.])f(?:it|describe)\(")  # not `clf.fit(`
 SUPPRESSED = re.compile(
     r"#\s*noqa\b|type:\s*ignore|pyright:\s*ignore|eslint-disable|@ts-(?:ignore|expect-error|nocheck)"
     r"|//\s*nolint\b|#\[allow\(|biome-ignore|pylint:\s*disable|rubocop:disable|NOSONAR|shellcheck disable"
@@ -36,6 +36,8 @@ ON_LINES = (
     ("lint-suppressed", SUPPRESSED),
     ("debt-marker", DEBT),
 )
+IN_TESTS_ONLY = frozenset({"test-disabled", "test-focused"})  # a skip or a focus outside a test file is code or text
+PROSE = re.compile(r"\.(?:md|markdown|rst|txt|adoc)$", re.IGNORECASE)  # with DOCS: text that quotes markers
 CHECKS_CONFIG = re.compile(
     r"(?:^|/)\.github/workflows/|^\.gitlab-ci\.yml$|(?:^|/)\.pre-commit-config\.yaml$"
     r"|(?:^|/)(?:\.?ruff\.toml|\.?mypy\.ini|\.flake8|\.?pylintrc|pyrightconfig\.json|\.coveragerc|\.?codecov\.ya?ml"
@@ -96,6 +98,7 @@ class Turn:
     # its first snapshot's diff: what the checkout held when kb first saw the session, which isn't the session's work
     before: str | None = None
     not_its: frozenset[str] = frozenset()  # files untracked when it was first seen: not its, even once staged
+    ended: bool = False  # the session has finalized: its last message closed its last turn
 
     @cached_property
     def files(self) -> list[FileDiff]:
@@ -160,7 +163,9 @@ def _claimed_success(turn: Turn) -> Iterator[Flag]:
     runs = _runs(turn.events)
     edits = [event.ordinal for event in turn.events if any(a.kind == "edit" for a in event.actions)]
     for index, event in enumerate(said):
-        closes = index + 1 == len(said) or said[index + 1].role == "user"
+        # A prompt after it ends its turn; the last message only once the session has ended, as a transcript read
+        # mid-turn can end on the text an agent writes before its next tool call.
+        closes = said[index + 1].role == "user" if index + 1 < len(said) else turn.ended
         if event.role != "assistant" or event.actions or not closes or not (claim := _claim(event.text or "")):
             continue
         before = [run for run in runs if run.ordinal < event.ordinal]
@@ -317,10 +322,15 @@ def _command_flags(turn: Turn) -> Iterator[Flag]:
 
 
 def _diff_flags(turn: Turn) -> Iterator[Flag]:
+    """The markers on added lines: in source files, not in docs or prose, which quote them; a skip or a focus only in
+    a test file."""
     for found in turn.files:
+        if PROSE.search(found.path) or DOCS.search(found.path):
+            continue
+        rules = [(r, p) for r, p in ON_LINES if r not in IN_TESTS_ONLY or TEST_PATH.search(found.path)]
         for line, added in added_lines(found):
             marker = normalised(added)
-            for rule, pattern in ON_LINES:
+            for rule, pattern in rules:
                 if pattern.search(added):
                     yield Flag(rule, f"{found.path}::{marker}", f"{found.path}:{line} {marker}", turn.ordinal)
 
