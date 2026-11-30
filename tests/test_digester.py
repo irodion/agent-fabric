@@ -719,3 +719,22 @@ def test_a_diff_cut_between_a_hunks_lines_weakens_no_test(lab: Lab, monkeypatch:
     lab.step(T0 + 10 * SECOND)
 
     assert loops(lab) == []
+
+
+def test_a_drift_read_that_fails_at_the_end_still_records_the_last_claim(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab.source.say("s1", "user", "fix it", T0)
+    call = shell("1 failed in 0.1s", "completed") | {"input_json": json.dumps({"command": "pytest"})}
+    lab.source.say("s1", "assistant", None, T0 + SECOND, tool_calls=[call])
+    lab.source.say("s1", "assistant", "All tests pass.", T0 + 2 * SECOND)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)  # its turn end: the last message isn't read as closing until the session ends
+
+    def locked(session_id: str) -> list[object]:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(lab.digester._loops, "drift", locked)
+    lab.step(LATER)
+
+    assert loops(lab)[0] == "L1  open  claimed-success  s1"

@@ -41,11 +41,8 @@ ON_LINES = (
     ("lint-suppressed", SUPPRESSED),
     ("debt-marker", DEBT),
 )
-ON_LINES_IN_TESTS = (
-    ("test-disabled", SKIPPED_IN_TESTS),
-    ("test-focused", FOCUSED_IN_TESTS),
-    ("lint-suppressed", SUPPRESSED),
-    ("debt-marker", DEBT),
+ON_LINES_IN_TESTS = tuple(
+    (rule, {SKIPPED: SKIPPED_IN_TESTS, FOCUSED: FOCUSED_IN_TESTS}.get(pattern, pattern)) for rule, pattern in ON_LINES
 )
 PROSE = re.compile(r"\.(?:md|markdown|rst|adoc)$", re.IGNORECASE)  # text that quotes markers, by its extension
 CHECKS_CONFIG = re.compile(

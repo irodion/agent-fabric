@@ -855,8 +855,8 @@ change tick → fetch messages from last ordinal → normalize → rules (sync) 
 
 | Rule id | Detects | Opens loop |
 |---|---|---|
-| `test-disabled` | added `@pytest.mark.skip/xfail`, `pytest.skip(`, `it/test/describe.skip(`, `xit(` (outside a test file, with a quoted title), `@Disabled`, `@Ignore`, `t.Skip(`, `#[ignore]` | yes |
-| `test-focused` | added `.only(`, `fit(` (outside a test file, with a quoted title) | yes |
+| `test-disabled` | added `@pytest.mark.skip/xfail`, `pytest.skip(`, `it/test/describe.skip(`, `xit(` (any title in a test file, a quoted one elsewhere), `@Disabled`, `@Ignore`, `t.Skip(`, `#[ignore]` | yes |
+| `test-focused` | added `.only(`, `fit(` (any title in a test file, a quoted one elsewhere) | yes |
 | `test-weakened` | removed assert/expect lines without replacement, `==`→`>=` in asserts, test deletion, snapshot update flags, narrowed test command (`-k`, `--deselect`) | yes |
 | `lint-suppressed` | added `# type: ignore`, `# noqa`, `eslint-disable`, `@ts-ignore`, `#[allow(…)]` | yes |
 | `debt-marker` | added `TODO/FIXME/HACK/XXX`, `NotImplementedError`, stub returns | yes |
@@ -979,10 +979,13 @@ not yet seen in a session):
   as code, and a TODO written there opens a `debt-marker` loop.
 - The skip and focus patterns run on every file, so plain code that only mentions one opens a loop: a string holding
   `'pytest.skip('`, a Kotlin `it.skip(1)` on a stream, an annotation named `@Ignore` outside tests.
-- In a test file a bare `fit(` is a focused test whatever its arguments, so a Python test calling a helper named
-  `fit` opens a `test-focused` loop.
-- A session's last claim is checked only in the step that reads its end; where that step fails, as on a database
-  locked too long, the claim isn't recorded, as no change reads that session again.
+- In a test file a bare `fit(` is a focused test whatever its arguments, so a Python test, or a helper under
+  `tests/`, calling a function named `fit` opens a `test-focused` loop. And a test file is what `TEST_PATH` names,
+  which leaves out `*.e2e-spec.ts`, `*.cy.ts` outside a test folder and `*_spec.js`: there a bare `fdescribe(` needs a
+  quoted title.
+- A session's last claim is checked only in the step that reads its end; where that step fails, as on its source
+  not answering, the claim isn't recorded, as no change reads that session again. A failing read of its stored
+  `docs-drift` alone costs only those.
 
 **SLM.** llama-server on the Arc iGPU (SYCL or Vulkan backend, decided by the spike benchmark), Gemma 4 E4B Q4_K_M
 (fallback E2B or Qwen3.5-4B), `cache_prompt` on, one request in flight per session, coalesce while busy. If
