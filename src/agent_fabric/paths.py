@@ -59,6 +59,15 @@ def uv_tool_dir(env: Mapping[str, str]) -> Path:
     return tool_dir if tool_dir.is_absolute() else _data_home(env) / "uv" / "tools"
 
 
+def uv_bin_dir(env: Mapping[str, str]) -> Path:
+    """Where `uv tool install` links each tool's commands, as `uv tool dir --bin` prints it, and scripts/install.sh
+    builds kb-go: UV_TOOL_BIN_DIR, XDG_BIN_HOME, XDG_DATA_HOME/../bin, else ~/.local/bin."""
+    for variable in ("UV_TOOL_BIN_DIR", "XDG_BIN_HOME"):
+        if (folder := Path(env.get(variable) or "")).is_absolute():
+            return folder
+    return _data_home(env).parent / "bin"
+
+
 def config_file(env: Mapping[str, str]) -> Path:
     """kb's own settings (docs/design.md §5)."""
     config_home = Path(env.get("XDG_CONFIG_HOME") or "")

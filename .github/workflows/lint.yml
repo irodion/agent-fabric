@@ -77,7 +77,7 @@ jobs:
   python:
     name: Python ${{ matrix.python }} (ruff, mypy, pytest)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     strategy:
@@ -108,6 +108,19 @@ jobs:
           tar -xzf "$asset" -C "$bin" --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
           echo "$bin" >>"$GITHUB_PATH"
 
+      # The Go of the go job's image, pinned by the SHA-256 go.dev publishes: the tests build kb-go, which runs
+      # `kb hook` (docs/design.md §6). Bump it with the go job's container.
+      - name: Install Go
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          asset=go1.27.3.linux-amd64.tar.gz
+          curl -fsSLO "https://go.dev/dl/$asset"
+          echo "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40  $asset" | sha256sum -c -
+          tar -xzf "$asset"
+          echo "$RUNNER_TEMP/go/bin" >>"$GITHUB_PATH"
+          { echo GOTOOLCHAIN=local; echo GOFLAGS=-mod=readonly; } >>"$GITHUB_ENV"
+
       # --locked fails if uv.lock is out of date with pyproject.toml.
       - name: Sync
         run: uv sync --locked
@@ -131,7 +144,8 @@ jobs:
     permissions:
       contents: read
     # The Go build-agentsview.yml builds with, by digest. GOTOOLCHAIN=local: no other Go is downloaded behind it;
-    # -mod=readonly: go.sum must already hold every module, as the vet gate checked them.
+    # -mod=readonly: go.sum must already hold every module, as the vet gate checked them. The python job's "Install
+    # Go" step pins the same Go: bump them together.
     container: golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0
     env:
       GOTOOLCHAIN: local

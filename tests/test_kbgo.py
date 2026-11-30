@@ -55,6 +55,35 @@ def test_kb_mcp_runs_the_kb_go_beside_it_before_one_on_path(tmp_path: Path) -> N
     assert (done.returncode, done.stdout, done.stderr) == (0, "bin\n", "")
 
 
+def test_kb_hook_runs_kb_go_in_its_place(tmp_path: Path) -> None:
+    """A hook an earlier `kb doctor --fix` wrote runs `kb hook`, until the next `--fix` makes it `kb-go hook`."""
+    stub = tmp_path / "kb-go"
+    stub.write_text('#!/bin/sh\necho "kb-go $*"\nread -r line\necho "$line"\n')
+    stub.chmod(0o755)
+    done = subprocess.run(
+        [*KB, "hook", "stop", "--agent", "codex"],
+        input="{}\n",
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": str(tmp_path), "HOME": "/"},
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, "kb-go hook stop --agent codex\n{}\n", "")
+
+
+def test_kb_hook_without_kb_go_says_nothing_rather_than_fail(tmp_path: Path) -> None:
+    """A hook never breaks a session (docs/design.md §4.10): `kb doctor` names the missing kb-go instead."""
+    done = subprocess.run(
+        [*KB, "hook", "start", "--agent", "claude-code"],
+        input="{}",
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": str(tmp_path), "HOME": "/"},
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
 def test_kbs_help_names_the_commands_kb_go_serves(tmp_path: Path) -> None:
     done = subprocess.run([*KB, "--help"], capture_output=True, text=True, check=False, env={"HOME": str(tmp_path)})
     assert done.returncode == 0

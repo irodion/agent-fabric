@@ -1046,7 +1046,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb loop close <id>` | — | (CLI only; agents can't close loops) |
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
-| `kb hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
+| `kb-go hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
 | `kb ingest`, `kb lint`, `kb prune`, `kb retro`, `kb reindex`, `kb doctor` | — | maintenance (§4.7) |
 
 Project defaults to the git root of the current directory. MCP results are labelled as historical notes (untrusted
@@ -1273,9 +1273,19 @@ shows a note's text (`kb inbox`, wiki pages, manifests), characters that act ins
 characters, and Unicode format and separator characters such as bidi overrides, which reorder text on screen.
 
 ```text
-kb hook start --agent <claude-code|codex|copilot|cursor>   # session start: the reminder, in that agent's format
-kb hook stop --agent <claude-code|codex|copilot|cursor>    # end of a turn: the question (Stop, below)
+kb-go hook start --agent <claude-code|codex|copilot|cursor>   # session start: the reminder, in that agent's format
+kb-go hook stop --agent <claude-code|codex|copilot|cursor>    # end of a turn: the question (Stop, below)
 ```
+
+The entries `kb doctor --fix` writes run `kb-go` by name, the Go binary `scripts/install.sh` puts beside `kb` (§6):
+`kb hook` takes ~95 ms in Python before it can hand over. So Go is required: `scripts/install.sh` builds kb-go first
+and changes nothing where it can't, since a kb-go from before `hook` prints its usage and exits 2, which Claude
+Code's Stop hook takes for a block. Writing `kb hook` entries where kb-go couldn't run hooks was tried first and
+dropped (2026-11-30): three review rounds each found a new way for the probe, the fallback and the entries to
+disagree. The `kb` row of `kb doctor` says where kb-go is missing or another comes first on PATH. `kb hook` hands
+over to kb-go as kb's other Go commands do, and exits 0 where kb-go can't be run, for entries an earlier kb wrote.
+The Python hook is gone: kb-go alone writes the markers. Entries an earlier `kb` wrote show as
+outdated until `--fix` replaces them, after which Codex asks to approve them again.
 
 - **Start** runs when a session starts, resumes, is cleared or is compacted (the last two drop the earlier reminder).
   It gives the number of open `status` notes for the project, says to run `kb inbox` before relying on the repo's
@@ -1561,9 +1571,11 @@ shfmt, actionlint, zizmor; ruff, mypy and pytest on Python 3.13 and 3.14).
 **Moving to Go (decided 2026-11-24).** The language wasn't chosen on purpose, and Go fits what kb has become better
 than Python does: one static binary instead of `uv tool install` with the lock's pins passed as constraints and
 `exclude-newer` holding PyPI back (AGENTS.md, Dependencies); one version instead of the gap between 3.13 and 3.14
-that only CI's 3.13 job catches; and the toolchain agentsview already needs (§4.1). Speed is not the reason: `kb hook
-start` takes about 90 ms on the devbox (2026-11-24, five runs), of which about 10 ms is Python starting, and it runs
-twice a session. Nothing in the systemd work (§5) depends on the language.
+that only CI's 3.13 job catches; and the toolchain agentsview already needs (§4.1). Speed was not the reason, but the
+hooks gain most from it: the stop hook runs at every end of a turn, not twice a session as first written here, and an
+agent waits for it each time. On the devbox (2026-11-30, ten runs each, in this repo), Python's `kb hook` took 130 ms
+at start and 124 ms at stop, ~95 ms of it importing `cli.py` before it could even hand a command to `kb-go`; `kb-go
+hook` took 18 ms and 20 ms. Nothing in the systemd work (§5) depends on the language.
 
 The port goes one piece at a time, and the Python code stays until a piece's Go version replaces it. Each piece keeps
 its command line, its exit codes and its files byte for byte (the inbox's notes, the markers, `state.db`, digests,
@@ -1571,7 +1583,12 @@ units, TOON), so the two versions are compared on the same inputs, and the Pytho
 its arguments run against the Go binary too before the Python piece is removed. The order:
 
 1. `kb hook`: the smallest piece with a fixed contract (each agent's events and output, the markers, exit 0 on any
-   error), so it sets up the Go module, its build and install, CI and the vet gate for Go's own dependencies first.
+   error). Done (2026-11-30): `kb-go hook`, which the agents' hook entries run directly (§4.10), passes the Python
+   hook's tests, run on the binary with the clock in `KB_NOW`, which only `hook` reads. To find the project and its
+   workspace, it reads git, `[[workspace]]` roots (BurntSushi's TOML, which reads TOML 1.1 as Python 3.14's tomllib
+   does) and the inbox's note format the way Python does, until step 3 ports those readers. Python keeps reading the
+   markers, for `kb note` and `kb doctor`. Its known gaps are input no agent sends: a number past a float's range, a
+   lone surrogate escape, `NaN`.
 2. `fabricd` with the capture, normalizer, tracker and digester under it: the long-running process.
 3. The rest of `kb`: `note` and `inbox`, then `doctor` and `setup`, then `ingest` and `lint`.
 

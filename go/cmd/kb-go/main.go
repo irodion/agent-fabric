@@ -6,12 +6,29 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/irodion/agent-fabric/go/internal/cli"
+	"github.com/irodion/agent-fabric/go/internal/hook"
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
+	"github.com/irodion/agent-fabric/go/internal/paths"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "hook" {
+		// Before anything that can fail: an agent's hook prints its answer or nothing, and exits 0.
+		cwd, _ := syscall.Getwd()
+		env := paths.Env{}
+		for _, pair := range os.Environ() {
+			if key, value, ok := strings.Cut(pair, "="); ok {
+				env[key] = value
+			}
+		}
+		fmt.Print(hook.Main(os.Args[2:], hook.Context{Env: env, Cwd: cwd, Stdin: os.Stdin, Now: time.Now()}))
+		os.Exit(0)
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "kb: the current folder can't be read: %v\n", err)

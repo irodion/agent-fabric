@@ -1,6 +1,8 @@
 """Do the agents' hooks files run kb's hooks? (docs/design.md §4.10)
 
-kb knows its own handlers by their command, which runs `kb hook`, and changes no other handler."""
+kb knows its own handlers by their command, which runs `kb-go hook`, or `kb hook` where an earlier kb wrote it, and
+changes no other handler. The hooks run kb-go directly: `kb` spends ~95 ms in Python before it can hand over to it
+(docs/design.md §6)."""
 
 import json
 import shlex
@@ -24,7 +26,7 @@ TURN_ON = "Turn kb's hooks back on in Codex's /hooks, or leave them out with kb 
 
 def _entry(agent: str, hook: str) -> dict[str, Any]:
     """kb's entry for one hook: a group of handlers in Claude Code and Codex, a handler in Copilot and Cursor."""
-    command = f"kb hook {hook} --agent {agent}"
+    command = f"kb-go hook {hook} --agent {agent}"
     if agent == "copilot":
         return {"type": "command", "bash": command, "timeoutSec": 10}
     if agent == "cursor":
@@ -33,7 +35,7 @@ def _entry(agent: str, hook: str) -> dict[str, Any]:
 
 
 def _is_kb(handler: object) -> bool:
-    """kb's own handler: its command runs a program named kb, by name or by path, with `hook` first."""
+    """kb's own handler: its command runs a program named kb-go or kb, by name or by path, with `hook` first."""
     if not isinstance(handler, dict):
         return False
     for key in ("command", "bash"):
@@ -42,7 +44,7 @@ def _is_kb(handler: object) -> bool:
             words = shlex.split(command) if isinstance(command, str) else []
         except ValueError:  # unbalanced quotes: not a command kb wrote
             continue
-        if len(words) >= 2 and PurePath(words[0]).name == "kb" and words[1] == "hook":
+        if len(words) >= 2 and PurePath(words[0]).name in ("kb-go", "kb") and words[1] == "hook":
             return True
     return False
 

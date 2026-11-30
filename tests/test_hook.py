@@ -1,15 +1,13 @@
 """Seam A: `kb hook start|stop`, as the agents' hooks run it, with the agent's hook input on stdin."""
 
 import json
+import os
+import shutil
 import subprocess
-from collections.abc import Mapping
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
-from conftest import Kb
-
-from agent_fabric import gitinfo, sandboxes
+from conftest import Kb, a_stub
 
 ADVICE = (
     "Most sessions need no note. Leave one with `kb note` (skill kb-note) only when you find something the next "
@@ -211,6 +209,48 @@ def test_start_hook_cuts_a_long_project_id(kb: Kb) -> None:
     assert json.loads(result.stdout)["additionalContext"].startswith(
         f"kb: 1 status note from earlier sessions for {project}, {STATUS}"
     )
+    assert f"{project[:-1]}\\u2026, " in result.stdout  # escaped, as Python's json.dumps writes it
+
+
+def test_hooks_write_their_json_byte_for_byte_as_the_python_kb_did(kb: Kb) -> None:
+    """Agents read the JSON, but the contract is the bytes (docs/design.md §6): ", " and ": " between items, and the
+    newline after."""
+    make_inbox(kb)
+    reminder = f"kb: no open notes from earlier sessions for ~/code/scratch. {ADVICE}"
+
+    start = kb("hook", "start", "--agent", "claude-code", stdin=start_input(kb)).stdout
+    kb("hook", "start", "--agent", "cursor", stdin=start_input(kb))
+    kb.later(minutes=10)
+    stop = kb("hook", "stop", "--agent", "cursor", stdin=stop_input(kb)).stdout
+
+    assert (start, stop) == (
+        f'{{"hookSpecificOutput": {{"hookEventName": "SessionStart", "additionalContext": "{reminder}"}}}}\n',
+        f'{{"followup_message": "{QUESTION}"}}\n',
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [("start",), ("start", "--agent", "codex", "more"), ("begin", "--agent", "codex"), ("--agent", "codex")],
+    ids=["no agent", "a word too many", "an unknown event", "no event"],
+)
+def test_a_hook_command_line_kb_doesnt_take_says_nothing_rather_than_fail(kb: Kb, argv: tuple[str, ...]) -> None:
+    make_inbox(kb)
+
+    result = kb("hook", *argv, stdin=start_input(kb))
+
+    assert (result.exit_code, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_a_hook_takes_its_command_line_in_any_order_argparse_did(kb: Kb) -> None:
+    make_inbox(kb)
+
+    results = [
+        kb("hook", *argv, stdin=start_input(kb)).stdout
+        for argv in (("start", "--agent", "copilot"), ("--agent", "copilot", "start"), ("start", "--agent=copilot"))
+    ]
+
+    assert [json.loads(result)["additionalContext"][:17] for result in results] == ["kb: no open notes"] * 3
 
 
 def test_start_hook_takes_cursors_folder_from_its_workspace_roots(kb: Kb) -> None:
@@ -374,22 +414,24 @@ def test_a_session_asked_before_the_upgrade_waits_eight_hours_from_it(kb: Kb) ->
 
 
 @pytest.mark.parametrize("source", ["startup", "compact"])
-def test_a_new_marker_takes_as_many_writes_after_a_compaction(
-    kb: Kb, monkeypatch: pytest.MonkeyPatch, source: str
-) -> None:
-    """A session first seen at a compaction (its marker pruned) has no question to come back to."""
+def test_a_new_marker_reads_the_same_after_a_compaction(kb: Kb, source: str) -> None:
+    """A session first seen at a compaction (its marker pruned) has no question to come back to. The marker's bytes
+    are the format the Python kb wrote, which `kb note` and `kb doctor` still read."""
     make_inbox(kb)
-    writes: list[Path] = []
-    replace = sandboxes.replace_file
 
-    def counted(path: Path, text: str) -> None:
-        writes.append(path)
-        replace(path, text)
-
-    monkeypatch.setattr("agent_fabric.hooks.replace_file", counted)
     kb("hook", "start", "--agent", "claude-code", stdin=start_input(kb, source=source))
 
-    assert len(writes) == 2  # the new marker, then its project
+    (marker,) = (kb.home / ".local/share/agent-fabric/hooks").iterdir()
+    assert marker.read_text() == (
+        '{"started": "2026-10-31T17:05:12+00:00", "asked": false, "asked_at": null, "compacted": false,'
+        ' "project": "~/code/scratch", "workspace": null}'
+    )
+
+
+def a_git(kb: Kb, script: str) -> None:
+    """A git in the hook's PATH that runs this shell script first, then the real git."""
+    stub = a_stub(kb.home / "stubs", "git", f'#!/bin/sh\n{script}\nexec {shutil.which("git")} "$@"\n')
+    kb.env["PATH"] = f"{stub.parent}:{os.environ['PATH']}"
 
 
 @pytest.mark.parametrize("source", ["startup", "resume", "clear"])
@@ -549,22 +591,20 @@ def test_stop_hook_still_asks_where_it_cannot_name_the_project(kb: Kb) -> None:
     assert json.loads(result.stdout) == {"decision": "block", "reason": QUESTION}
 
 
-def test_the_stop_hook_that_asks_does_not_wait_for_git(kb: Kb, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_stop_hook_that_asks_does_not_wait_for_git(kb: Kb) -> None:
     """Git can hang past the hook's own 10 seconds: the agent would kill it before it asked, at every stop."""
     make_inbox(kb)
     kb("hook", "start", "--agent", "copilot", stdin=json.dumps({"session_id": "s1", "cwd": 7}))  # names no project
     kb.later(minutes=10)
+    ran = kb.home / "git-ran"
+    a_git(kb, f"touch {ran}")
 
-    def hangs(*_: object) -> None:
-        pytest.fail("the question waited for git")
-
-    monkeypatch.setattr("agent_fabric.gitinfo._git", hangs)
     result = kb("hook", "stop", "--agent", "copilot", stdin=stop_input(kb))
 
-    assert json.loads(result.stdout) == {"decision": "block", "reason": QUESTION}
+    assert (json.loads(result.stdout), ran.exists()) == ({"decision": "block", "reason": QUESTION}, False)
 
 
-def test_a_start_hook_overlapping_a_stop_hook_cant_undo_asked(kb: Kb, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_start_hook_overlapping_a_stop_hook_cant_undo_asked(kb: Kb) -> None:
     """A session resumed in another project: the start hook's git can take seconds, and the stop hook asks meanwhile.
     Asked twice, the session pays for another turn, and on Copilot CLI another premium request."""
     make_inbox(kb)
@@ -572,21 +612,16 @@ def test_a_start_hook_overlapping_a_stop_hook_cant_undo_asked(kb: Kb, monkeypatc
     kb.later(minutes=10)
     kb.cwd = kb.home / "code" / "other"
     kb.cwd.mkdir()
-    asked: list[str] = []
-    project = gitinfo.project_id
-
-    def stop_hook_overlaps(folder: Path, env: Mapping[str, str]) -> str:
-        if not asked:
-            asked.append(kb("hook", "stop", "--agent", "codex", stdin=stop_input(kb)).stdout)
-        return project(folder, env)
-
-    monkeypatch.setattr("agent_fabric.hooks.project_id", stop_hook_overlaps)
+    stop, asked = kb.home / "stop.json", kb.home / "asked.json"
+    stop.write_text(stop_input(kb))
+    # At the start hook's first git, the stop hook runs, with the start hook's environment and clock.
+    a_git(kb, f"[ -e {asked} ] || {kb.kb_go} hook stop --agent codex < {stop} > {asked}")
     kb("hook", "start", "--agent", "codex", stdin=start_input(kb))
-    monkeypatch.undo()
+    del kb.env["PATH"]
 
     again = kb("hook", "stop", "--agent", "codex", stdin=stop_input(kb))
 
-    assert (json.loads(asked[0]), again.stdout) == ({"decision": "block", "reason": QUESTION}, "")
+    assert (json.loads(asked.read_text()), again.stdout) == ({"decision": "block", "reason": QUESTION}, "")
 
 
 def test_a_session_still_in_use_keeps_its_marker_past_seven_days(kb: Kb) -> None:

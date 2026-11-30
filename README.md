@@ -106,7 +106,9 @@ prints.
    ~/code/agent-fabric/scripts/install.sh --hooks start   # or: --hooks start,stop|stop|none, and asks nothing
    ```
 
-   It installs `kb` with `uv tool install` (into `~/.local/bin`), then runs `kb setup`. That asks the choices above
+   It needs [uv](https://docs.astral.sh/uv/) and [Go](https://go.dev/dl/) (the version in `go/go.mod` or later). It
+   builds `kb-go`, which the hooks run, and stops there, changing nothing, if it can't; then installs `kb` with `uv
+   tool install` (both into uv's tool bin folder, `~/.local/bin` by default), and runs `kb setup`. That asks the choices above
    as lists, picked with the arrow keys and space, each opening on what's recorded, and writes nothing until its
    last question. It records them in `~/.config/agent-fabric/config.toml`, changing only its own lines, then runs
    `kb doctor --fix`, which:
@@ -223,8 +225,10 @@ the worktrees of a repo, and its clones with the same `origin`, share one projec
 
 ### The hooks
 
-`kb hook start|stop --agent <claude-code|codex|copilot|cursor>` is what the hook entries run; you don't run it by
-hand.
+`kb-go hook start|stop --agent <claude-code|codex|copilot|cursor>` is what the hook entries run; you don't run it by
+hand. It's the Go binary `scripts/install.sh` builds beside `kb`, so an agent waits ~20 ms at each hook instead of
+the ~125 ms Python's `kb` took. Entries an earlier `kb` wrote run `kb hook`, which hands over to kb-go, until
+`kb doctor --fix` updates them.
 
 - **Start** (session start, resume, clear, compaction): the number of open `status` notes for the project and the
   machine, with a reminder to read them before relying on the repo's state; then the number of other open notes
@@ -493,7 +497,7 @@ src/agent_fabric/
 ├── paths.py        where everything lives: inbox, config, wiki, worktree
 ├── notes.py        the note format        inbox.py      the inbox folder
 ├── agents.py       who signs a note       gitinfo.py    project ids
-├── hooks.py        what each hook does    hookfiles.py  installs kb's hook entries
+├── hooks.py        the hooks' markers     hookfiles.py  installs kb's hook entries
 ├── doctor.py       kb doctor's checks     sandboxes.py  the agents' sandbox write lists
 ├── timer.py        each workspace's fabric-ingest@ units, written by kb doctor --fix
 ├── setup.py        kb setup's questions   asker.py      their questionary lists
@@ -509,8 +513,10 @@ src/agent_fabric/
 
 ### CI and dependencies
 
-- `lint.yml`: shellcheck, shfmt, actionlint, zizmor, and ruff, mypy and pytest on Python 3.13 and 3.14.
-- `vet.yml`: a [SafeDep vet](https://github.com/safedep/vet) gate over this repo's actions and `uv.lock`. It fails
+- `lint.yml`: shellcheck, shfmt, actionlint, zizmor; ruff, mypy and pytest on Python 3.13 and 3.14, with Go to build
+  the kb-go the hook tests run; and gofmt, go vet and go test for kb-go.
+- `vet.yml`: a [SafeDep vet](https://github.com/safedep/vet) gate over this repo's actions, `uv.lock` and
+  `go/go.mod`. It fails
   any package version published less than 14 days ago, so `exclude-newer` in `pyproject.toml` holds uv to an older
   snapshot of PyPI. To upgrade, move that date forward, keeping it at least 14 days back, and run
   `uv lock --upgrade`.

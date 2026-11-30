@@ -9,6 +9,7 @@ capture, is built too, with Copilot CLI's and Cursor CLI's own readers, the norm
 `fabricd`, which runs the last two. The observer's rules run in the digester and keep open loops in `state.db`, with
 `kb loops` and `kb loop close`. `kb mcp`, in Go, serves `list_notes`, `get_page`, `search`, `list_sessions`,
 `catchup` and `open_loops`, with `kb show`, `kb search`, `kb sessions`, `kb catchup` and `kb reindex` as their twins.
+`kb hook` is in Go too, the Go port's first step (§6).
 The rest of the design, including fabricd's panel and the other `kb` commands, is still a plan (§9 has the phases).
 
 The design holds decisions, their reasons and dated findings from real agent runs. Details live in code and tests,
@@ -92,10 +93,13 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
 - **Who signs a note.** `agents.detect_agent` depends on whether an agent's variable is set. With one, an `--agent`
   naming a tool wins, because an agent started by another inherits its variables, and otherwise the variable does. With
   none, an `--agent` naming Copilot CLI or Cursor CLI wins, then the hooks' markers, then any other `--agent`. `kb`
-  knows no variable for those two, so `hooks.py` keeps one marker per session in `~/.local/share/agent-fabric/hooks/`.
-  The same markers limit the stop question to once per session and give `kb doctor` its "last ran".
-- **Hooks.** `hooks.py` runs at each hook and knows each agent's events and output format. `hookfiles.py` installs kb's
-  entries in each agent's hooks file, recognises them by their command, and keeps every other entry.
+  knows no variable for those two, so the hooks keep one marker per session in `~/.local/share/agent-fabric/hooks/`,
+  which `hooks.py` reads. The same markers limit the stop question to once per session and give `kb doctor` its "last
+  ran".
+- **Hooks.** kb-go's `internal/hook` runs at each hook (`kb-go hook`, §6) and knows each agent's events and output
+  format; it keeps the Python hook's contract byte for byte, and `tests/test_hook.py` runs on the binary, with the
+  clock in `KB_NOW`. `hookfiles.py` installs kb's entries in each agent's hooks file, which run `kb-go` by name,
+  recognises them by their command (`kb-go hook`, or an earlier kb's `kb hook`), and keeps every other entry.
 - **Ingest.** `ingest.py` runs §4.7's steps, and the model answers only through `backends.Backend`: `CodexBackend` or
   `ClaudeBackend`, by the workspace's `backend`. `decisions.py` turns answers into one action, `evidence.py` reads a
   note's refs, `secretgate.py` redacts and scans, `pages.py` is the page format and `manifests.py` records what each
@@ -147,7 +151,10 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   workspace's folders come from `kb paths`. `internal/pages` is a workspace's page layout, which `get_page` and the
   search index both read through; `internal/index` is that index, `index.db`, which each search brings up to date. Its
   tests call each tool through an MCP client over the SDK's in-memory transport, with a stand-in `kb`, and
-  `cmd/kb-go`'s test runs the test binary as `kb-go` over stdio.
+  `cmd/kb-go`'s test runs the test binary as `kb-go` over stdio. `hook` runs first in `main`, before anything that can
+  fail; `internal/paths`, `gitinfo`, `workspace` and `notes` read paths, git, the `[[workspace]]` roots and notes as
+  their Python twins do, and `internal/pyjson` writes JSON as `json.dumps` does. The pytest fixture builds kb-go from
+  the tree under test, so `pytest` needs Go.
 - **fabricd.** `fabricd.start` is the process (`fabricd` on PATH): it reads `[agentsview] port` and `[sessions]
   idle_minutes` once, takes `fabricd.lock` beside `state.db` so that one runs per data folder, and runs `fabricd.serve`
   until SIGTERM or SIGINT, which waits for the step under way; a second signal ends it at once. The tracker and the

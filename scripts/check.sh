@@ -52,14 +52,16 @@ run_shfmt() {
 	shell_scripts ':!scripts/spike/phase0.sh' | xargs -0 shfmt -d
 }
 
-go_env() { # Go's caches. In an agent's sandbox the real ones are read-only: the build cache moves into TMPDIR, and
-	# the module cache too, but only where a module isn't in the real one yet, as moving it downloads them all again.
+go_env() { # [module-folder]: Go's caches. In an agent's sandbox the real ones are read-only: the build cache moves
+	# into TMPDIR, and the module cache too, but only where a module of the folder's (go/ by default) isn't in the real
+	# one yet, as moving it downloads them all again.
+	local module=${1:-go}
 	export GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 	local gocache
 	gocache=$(go env GOCACHE)
 	mkdir -p "$gocache" 2>/dev/null || true # a first run: no cache yet, which doesn't make it read-only
 	[[ -w $gocache ]] || export GOCACHE="${TMPDIR:-/tmp}/go-build"
-	if [[ ! -w "$(go env GOMODCACHE)" ]] && ! (cd go && GOPROXY=off go list -deps -test ./... >/dev/null 2>&1); then
+	if [[ ! -w "$(go env GOMODCACHE)" ]] && ! (cd "$module" && GOPROXY=off go list -deps -test ./... >/dev/null 2>&1); then
 		export GOPATH="${TMPDIR:-/tmp}/go" GOMODCACHE="${TMPDIR:-/tmp}/go/pkg/mod" GOFLAGS="-mod=readonly -modcacherw"
 	fi
 }
@@ -84,6 +86,10 @@ run_gofmt() { # fails on any file gofmt would change, and names it, or on one it
 }
 
 checks() {
+	# First: pytest builds kb-go, which runs `kb hook` (docs/design.md §6), with the caches the Go steps use.
+	if command -v go >/dev/null; then
+		go_env
+	fi
 	step "ruff format" "${uv_run[@]}" ruff format --check
 	step "ruff check" "${uv_run[@]}" ruff check
 	step mypy "${uv_run[@]}" mypy
@@ -92,9 +98,7 @@ checks() {
 	optional shfmt run_shfmt
 	optional actionlint actionlint
 	optional zizmor zizmor .
-	# Last, as go_env's settings stay set for whatever runs after it in this shell, where step can still count them.
 	if command -v go >/dev/null; then
-		go_env
 		step gofmt run_gofmt
 		step "go vet" go_in go vet ./...
 		step "go test" run_go_test
@@ -118,7 +122,13 @@ red() {
 	old=$(mktemp -d "${TMPDIR:-/tmp}/check-red.XXXXXX")
 	# shellcheck disable=SC2064 # old is set now, and this is the only value it takes
 	trap "rm -rf '$old'" EXIT
-	git archive "$rev" src tests pyproject.toml uv.lock | tar -x -C "$old"
+	# go, where REV has it: the tests build REV's kb-go, which runs `kb hook`
+	local go=()
+	! git cat-file -e "$rev:go" 2>/dev/null || go=(go)
+	git archive "$rev" src tests ${go[@]+"${go[@]}"} pyproject.toml uv.lock | tar -x -C "$old"
+	if command -v go >/dev/null && ((${#go[@]})); then
+		go_env "$old/go"
+	fi
 
 	new_ids=$(comm -23 <(collect) <(cd "$old" && PYTHONPATH="$old/src" collect))
 	if [[ -z $new_ids ]]; then
