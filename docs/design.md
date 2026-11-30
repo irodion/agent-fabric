@@ -988,6 +988,9 @@ not yet seen in a session):
   `docs-drift` alone costs only those.
 - A test run and an edit in one message count the run as after the edit, as a Codex script edits then tests; one
   that tests, then edits, backs a later claim it shouldn't (Codex review).
+- Where gitleaks can't run for a moment, every flag's text is withheld, so a marker seen before keeps its loop and
+  opens a second one under its withheld subject, a duplicate to dismiss (Codex review). It fails closed and leaks
+  nothing.
 
 **SLM.** llama-server on the Arc iGPU (SYCL or Vulkan backend, decided by the spike benchmark), Gemma 4 E4B Q4_K_M
 (fallback E2B or Qwen3.5-4B), `cache_prompt` on, one request in flight per session, coalesce while busy. If
