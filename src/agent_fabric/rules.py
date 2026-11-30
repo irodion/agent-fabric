@@ -6,7 +6,7 @@ which only finds the table a `pyproject.toml` hunk sits in. A rule never reads t
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cached_property
 
 from agent_fabric.digest import Tests, command_kind, test_run
 from agent_fabric.loops import Flag, normalised
@@ -96,6 +96,15 @@ class Turn:
     before: str | None = None
     not_its: frozenset[str] = frozenset()  # files untracked when it was first seen: not its, even once staged
 
+    @cached_property
+    def files(self) -> list[FileDiff]:
+        """Its diff parsed, once for all the rules on it, without the files that aren't its."""
+        return [found for found in parse(self.diff) if found.path not in self.not_its]
+
+    @cached_property
+    def before_files(self) -> list[FileDiff]:
+        return parse(self.before or "")
+
 
 def passing_run(events: Sequence[Event]) -> int | None:
     """Where the session's last test run passed, its ordinal: it closes the session's `claimed-success` loop."""
@@ -123,16 +132,6 @@ def _since_start(turn: Turn, found: list[Flag], rules: Sequence[Callable[[Turn],
     earlier = replace(turn, diff=turn.before, before=None)
     before = {(flag.rule, flag.subject) for rule in rules for flag in rule(earlier)}
     return [flag for flag in found if (flag.rule, flag.subject) not in before]
-
-
-def _files(turn: Turn) -> list[FileDiff]:
-    return [found for found in _parsed(turn.diff) if found.path not in turn.not_its]
-
-
-@lru_cache(maxsize=2)
-def _parsed(diff: str) -> tuple[FileDiff, ...]:
-    """A diff parsed once for all the rules on it: the current one and the first snapshot's."""
-    return tuple(parse(diff))
 
 
 def _runs(events: Sequence[Event]) -> list[Tests]:
@@ -169,8 +168,8 @@ def _claimed_success(turn: Turn) -> Iterator[Flag]:
 
 
 def _docs_drift(turn: Turn) -> Iterator[Flag]:
-    changed = _files(turn)
-    earlier = {found.path: found.lines for found in _parsed(turn.before or "")}
+    changed = turn.files
+    earlier = {found.path: found.lines for found in turn.before_files}
     if any(DOCS.search(found.path) and earlier.get(found.path) != found.lines for found in changed):
         return  # the session changed docs
     seen: set[str] = set()
@@ -190,7 +189,7 @@ def _docs_drift(turn: Turn) -> Iterator[Flag]:
 def _weakened_flags(turn: Turn) -> Iterator[Flag]:
     """In a test file: deleted or emptied, a test removed, or a hunk that removes more assertions than it adds or
     loosens an equality to a bound."""
-    for found in _files(turn):
+    for found in turn.files:
         if not TEST_PATH.search(found.path):
             continue
         if found.deleted:
@@ -241,7 +240,7 @@ def _hunks(lines: Sequence[str]) -> list[tuple[str, list[str]]]:
 
 def _config_flags(turn: Turn) -> Iterator[Flag]:
     """A file that sets how CI or the checks run; pyproject.toml only where a hunk is in a checker's table."""
-    for found in _files(turn):
+    for found in turn.files:
         if CHECKS_CONFIG.search(found.path) or (
             PYPROJECT.search(found.path) and _in_checks_table(turn.read(found.path), found.lines)
         ):
@@ -267,7 +266,7 @@ def _secret_flags(turn: Turn) -> Iterator[Flag]:
     kept, never the text it matched."""
     placed: list[tuple[str, int]] = []
     added: list[str] = []
-    for found in _files(turn):
+    for found in turn.files:
         for line, text in added_lines(found):
             placed.append((found.path, line))
             added.append(text)
@@ -298,7 +297,7 @@ def _command_flags(turn: Turn) -> Iterator[Flag]:
 
 
 def _diff_flags(turn: Turn) -> Iterator[Flag]:
-    for found in _files(turn):
+    for found in turn.files:
         for line, added in added_lines(found):
             marker = normalised(added)
             for rule, pattern in ON_LINES:

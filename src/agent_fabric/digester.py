@@ -114,7 +114,7 @@ class Digester:
         finalized = list(dict.fromkeys(change.session_id for _, change in changes if change.kind == "finalized"))
         for session_id in wanted:
             try:
-                self._snapshot(session_id, now, ending=session_id in finalized)
+                self._snapshot(session_id, now)
             except Exception:  # one session's mustn't hold the place, and every digest after it, back
                 log.exception("snapshot of %s failed", session_id)
         for session_id in finalized:  # the rules on the whole session, and the drift its last snapshot found
@@ -132,8 +132,7 @@ class Digester:
                 )
             self._db.execute("INSERT OR REPLACE INTO digester (id, place) VALUES (1, ?)", (changes[-1][0],))
 
-    def _snapshot(self, session_id: str, now: datetime, *, ending: bool = False) -> None:
-        """`ending`: its finalization is in this batch too, whose rules read its transcript once more."""
+    def _snapshot(self, session_id: str, now: datetime) -> None:
         session = self._tracker.session(session_id)
         row = self._row(session_id)
         if session is None or row is None:
@@ -145,8 +144,7 @@ class Digester:
         # longer its alone, as a later session may have changed it. The test is the tracker's own.
         idle = now - min(session.active_at, session.changed_at) >= self._idle
         if session.state != "active" or idle or session.cwd is None or not Path(session.cwd).is_dir():
-            if not (ending and session.state != "active"):  # else its end's rules, just after, read it anyway
-                self._observe(session, now, None)  # its transcript is still its own
+            self._observe(session, now, None)  # its transcript is still its own
             return
         taken = snapshot.take(Path(session.cwd), now, datetime.fromisoformat(row["first_seen"]))
         if taken is not None:  # else outside git, or git couldn't read it: the next turn end tries again
@@ -221,7 +219,7 @@ class Digester:
         with self._db:
             self._db.execute(
                 "UPDATE digests SET workspace = ? WHERE session_id = ?",
-                (str(found.root) if found.root else DEFAULT, session.id),
+                (found.key, session.id),
             )
         return found
 
