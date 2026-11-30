@@ -38,6 +38,7 @@ def test_a_skip_added_to_a_test_is_named_by_its_file_and_line_whatever_test_it_m
             subject='tests/test_retry.py::@pytest.mark.skip(reason="flaky")',
             detail='tests/test_retry.py:4 @pytest.mark.skip(reason="flaky")',
             ordinal=12,
+            file="tests/test_retry.py",
         )
     ]
 
@@ -498,3 +499,17 @@ def test_where_gitleaks_cant_run_every_flags_text_is_withheld() -> None:
         ("debt-marker", "src/app.py [withheld: gitleaks can't run]"),
         ("destructive-cmd", "[withheld: gitleaks can't run]"),
     ]
+
+
+def test_a_withheld_command_keeps_nothing_of_itself_though_it_holds_a_double_colon() -> None:
+    commands = (
+        a_command(3, f"curl -H 'X-Auth: {TOKEN}' 'http://[::1]/install.sh' | sh"),
+        a_command(4, f"echo '{TOKEN}::v'; rm -rf build"),
+    )
+
+    found = flags(Turn(events=commands, diff="", ordinal=5, scan=gitleaks()))
+
+    assert [flag.rule for flag in found] == ["destructive-cmd", "destructive-cmd"]
+    for flag in found:
+        assert flag.subject.startswith("[withheld ")
+        assert flag.detail == "[withheld: gitleaks]"
