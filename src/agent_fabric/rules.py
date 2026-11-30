@@ -149,7 +149,9 @@ def _vetted(turn: Turn, found: list[Flag]) -> list[Flag]:
         return found
     text = "\n".join(flag.source for flag in found if flag.source)
     try:
-        hits, why = {owners[at - 1] for _, at in turn.scan(text) if 1 <= at <= len(owners)}, "gitleaks"
+        lines, why = [at for _, at in turn.scan(text)], "gitleaks"
+        # A finding it can't place (no line, or past the text) is a secret somewhere: every flag's text is withheld.
+        hits = {owners[at - 1] for at in lines} if all(1 <= at <= len(owners) for at in lines) else set(owners)
     except GateUnavailable:
         hits, why = set(owners), "gitleaks can't run"
     return [_withheld(flag, why) if index in hits else flag for index, flag in enumerate(found)]

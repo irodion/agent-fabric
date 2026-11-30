@@ -513,3 +513,20 @@ def test_a_withheld_command_keeps_nothing_of_itself_though_it_holds_a_double_col
     for flag in found:
         assert flag.subject.startswith("[withheld ")
         assert flag.detail == "[withheld: gitleaks]"
+
+
+def test_a_gitleaks_finding_that_cant_be_placed_withholds_every_flags_text() -> None:
+    diff = a_diff("src/app.py", "@@ -1,0 +2 @@\n+# TODO: tidy\n")
+    events = (a_command(3, "rm -rf build"),)
+
+    for line in (0, 99):  # no line, as gitleaks gives none; a line past the text it was given
+
+        def unplaced(text: str, at: int = line) -> list[tuple[str, int]]:
+            return [("generic", at)]
+
+        found = flags(Turn(events=events, diff=diff, ordinal=4, scan=unplaced))
+
+        assert [flag.detail for flag in found if flag.rule != "secret-candidate"] == [
+            "src/app.py [withheld: gitleaks]",
+            "[withheld: gitleaks]",
+        ]
