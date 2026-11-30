@@ -916,9 +916,11 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
   was in is more than a session's snapshot shows, and closing on what one checkout shows kept closing loops whose
   marker was still elsewhere. Until the panel, loops of fixed markers wait in `kb loops` for `kb loop close`.
 - `claimed-success` fires on each turn's closing message (an answer that calls no tool, followed by a prompt or by
-  nothing), by its wording ("all tests pass", "the fix is complete", "ready to merge"), when the last test run before
-  it failed, gave no result, came before the last edit, or never ran; a run in the same message as the edit, as a
-  Codex script edits then tests, counts as after it. Only a passing last run after the claim, in its
+  nothing), by its wording ("all tests pass", "the fix is complete", "ready to merge"), unless "not" or "n't" comes
+  just before it in its sentence, when the last test run before it failed, passed no test (all skipped or
+  deselected, or no result, as `pytest --help`), came before the last edit, or never ran; a run in the same message
+  as the edit, as a Codex script edits then tests, counts as after it. It goes by wording alone, so other ways of
+  saying the tests don't pass ("once all tests pass") still read as a claim. Only a passing last run after the claim, in its
   own session, closes it, rather than one anywhere in the project: another session's tests, on another branch or from
   before the claim, say nothing of this one's work. Its next false claim reopens it, unless it was dismissed.
 - `docs-drift` closes only by dismissal: a docs change, in this session or another, doesn't say the surface is

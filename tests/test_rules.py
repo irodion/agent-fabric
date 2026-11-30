@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from agent_fabric.loops import Flag
 from agent_fabric.normalize import Action, Event
-from agent_fabric.rules import Turn, docs_drift, flags
+from agent_fabric.rules import Turn, docs_drift, flags, passing_run
 
 T0 = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
 
@@ -368,3 +368,30 @@ def test_with_nothing_on_the_diff_the_first_snapshot_isnt_scanned_again() -> Non
 
     assert flags(Turn(events=(), diff="", ordinal=1, before=before, scan=scan)) == []
     assert scanned == []
+
+
+SKIPPED_RUN = "===== 3 skipped in 0.05s ====="
+
+
+def test_a_run_where_nothing_ran_or_no_result_shows_isnt_a_passing_run() -> None:
+    assert passing_run([a_command(1, "uv run pytest", output=SKIPPED_RUN)]) is None
+    assert passing_run([a_command(1, "uv run pytest --help", output="usage: pytest [options]")]) is None
+    assert passing_run([a_command(1, "go test ./...", output="ok  \texample.test/app\t0.12s")]) == 1
+    assert passing_run([a_command(1, "uv run pytest", output=PASSED_RUN)]) == 1
+
+
+def test_a_claim_after_a_run_that_only_skipped_is_flagged() -> None:
+    assert claims(
+        an_edit(1), a_command(2, "uv run pytest", output=SKIPPED_RUN), a_message(3, "assistant", "All tests pass.")
+    ) == [("s1", 3)]
+
+
+def test_a_negated_claim_isnt_a_claim() -> None:
+    assert (
+        claims(
+            an_edit(1),
+            a_command(2, "uv run pytest", exit_code=1, output=FAILED_RUN),
+            a_message(3, "assistant", "Not all tests pass yet: test_retry still fails. The fix isn't complete."),
+        )
+        == []
+    )

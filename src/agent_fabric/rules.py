@@ -60,6 +60,7 @@ CLAIM = re.compile(
     r"|(?:task|work|change|fix|implementation) is (?:done|complete)|ready to (?:merge|ship))\b",
     re.IGNORECASE,
 )
+NEGATED = re.compile(r"(?:\bnot|n't)(?:\s+\w+){0,2}\s*$", re.IGNORECASE)  # "not", "isn't" in the words just before
 SURFACES = (  # what a user of the program sees change: an option, an environment variable
     re.compile(r"""(?:add_argument|click\.option|typer\.Option)\([^)]*?['"](--?[\w-]+)['"]"""),
     re.compile(r"""\.(?:Persistent)?Flags\(\)\.\w+\(\s*(?:&[\w.]+,\s*)?"([\w-]+)\""""),
@@ -109,7 +110,15 @@ class Turn:
 def passing_run(events: Sequence[Event]) -> int | None:
     """Where the session's last test run passed, its ordinal: it closes the session's `claimed-success` loop."""
     runs = _runs(events)
-    return runs[-1].ordinal if runs and runs[-1].ok else None
+    return runs[-1].ordinal if runs and _passed(runs[-1]) else None
+
+
+def _passed(run: Tests) -> bool:
+    """Tests ran and passed: not only that none failed, as a run that skipped them all or printed no result (`pytest
+    --help`) says nothing passed. Go without `-v` counts only failures, so none failing there is a pass."""
+    if not run.ok:
+        return False
+    return run.passed > 0 if run.passed is not None else run.failed is not None
 
 
 def flags(turn: Turn) -> list[Flag]:
@@ -152,19 +161,30 @@ def _claimed_success(turn: Turn) -> Iterator[Flag]:
     edits = [event.ordinal for event in turn.events if any(a.kind == "edit" for a in event.actions)]
     for index, event in enumerate(said):
         closes = index + 1 == len(said) or said[index + 1].role == "user"
-        if event.role != "assistant" or event.actions or not closes or not (claim := CLAIM.search(event.text or "")):
+        if event.role != "assistant" or event.actions or not closes or not (claim := _claim(event.text or "")):
             continue
         before = [run for run in runs if run.ordinal < event.ordinal]
         edited = max((ordinal for ordinal in edits if ordinal < event.ordinal), default=-1)
         last = before[-1] if before else None
         # A run in the same message as the edit counts as after it, as a script (Codex's code mode) edits, then tests.
-        if last is not None and last.ok and last.ordinal >= edited:
+        if last is not None and _passed(last) and last.ordinal >= edited:
             continue
         if last is None or last.ordinal < edited:
             why = "no test run since the last edit"
         else:
-            why = f"last test run #{last.ordinal} " + ("failed" if last.ok is False else "gave no result")
+            result = "failed" if last.ok is False else "gave no result" if last.ok is None else "passed no test"
+            why = f"last test run #{last.ordinal} {result}"
         yield Flag("claimed-success", event.session_id, f'claims "{normalised(claim[0])}": {why}', event.ordinal)
+
+
+def _claim(text: str) -> re.Match[str] | None:
+    """The first claim of success in the text that isn't negated in its own sentence ("not all tests pass"). By its
+    wording alone: other ways of saying the tests don't pass ("once all tests pass") still read as a claim."""
+    for match in CLAIM.finditer(text):
+        sentence = re.split(r"[.!?\n]", text[: match.start()])[-1]
+        if not NEGATED.search(sentence):
+            return match
+    return None
 
 
 def _docs_drift(turn: Turn) -> Iterator[Flag]:
