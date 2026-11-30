@@ -235,7 +235,7 @@ def _loops(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
     open none, under an untrusted header, as each quotes what an agent wrote (docs/design.md §4.8, §7)."""
     project = _project_here(args.project, workspace, ctx, "list its loops from there") if args.project else None
     project = project or project_id(ctx.cwd, ctx.env)
-    root = str(workspace.root) if workspace.root else ""
+    root = workspace.key
     path = state_db(ctx.env)
     if not path.is_file():
         return Result(0, "", "")  # fabricd hasn't run: nothing found yet
@@ -258,10 +258,7 @@ def _loops(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
     lines += [f"flag  {rule}  {_evidence(item)}" for rule, item in flagged]
     if not lines:
         return Result(0, "", "")
-    marker = f"kb-loops-{secrets.token_hex(8)}"  # new on each run, so a flag can't write the closing one
-    return Result(
-        0, f"{LOOPS_UNTRUSTED.format(marker=marker)}\n<{marker}>\n" + "\n".join(lines) + f"\n</{marker}>\n", ""
-    )
+    return Result(0, _untrusted(LOOPS_UNTRUSTED, "kb-loops", "".join(f"{line}\n" for line in lines)), "")
 
 
 def _evidence(item: Evidence) -> str:
@@ -278,7 +275,7 @@ def _loop_close(value: str, workspace: Workspace, ctx: Context) -> Result:
     try:
         db = open_state(path, write=True)
         try:
-            dismissed = Loops(db).dismiss(int(loop_id), str(workspace.root) if workspace.root else "", ctx.now)
+            dismissed = Loops(db).dismiss(int(loop_id), workspace.key, ctx.now)
         finally:
             db.close()
     except sqlite3.Error as e:
@@ -556,8 +553,14 @@ def _inbox(args: argparse.Namespace, workspace: Workspace, inbox: Inbox, ctx: Co
     done = inbox.path / "done"
     moved = {note.id for file, note in snapshot.notes if done in file.parents}
     entries = "\n".join(_entry(note, ctx.now, resolved_by.get(note.id), note.id in moved) for note in notes)
-    marker = f"kb-notes-{secrets.token_hex(8)}"  # new on each run, so a note can't write the closing one
-    return Result(0, f"{UNTRUSTED.format(marker=marker)}\n<{marker}>\n{entries}</{marker}>\n", "")
+    return Result(0, _untrusted(UNTRUSTED, "kb-notes", entries), "")
+
+
+def _untrusted(header: str, kind: str, body: str) -> str:
+    """Agents' text under its header, between markers drawn new for each run, so the text can't write the closing
+    one (docs/design.md §7). `body` ends with a line end."""
+    marker = f"{kind}-{secrets.token_hex(8)}"
+    return f"{header.format(marker=marker)}\n<{marker}>\n{body}</{marker}>\n"
 
 
 def _folder(value: str, ctx: Context) -> Path:

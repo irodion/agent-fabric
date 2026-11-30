@@ -945,7 +945,8 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
 - Known limits, left as they are until the panel shows whether they matter: the first snapshot's flags leave out a
   later flag of the same rule and subject, so a session's second `# TODO: x` beside an uncommitted one isn't its;
   the first snapshot is the first that loaded, which isn't the session's start where that one failed, and a first
-  diff cut at its 2 MB leaves out what's past the cut; `secret-candidate` keeps a file's first finding per session;
+  diff cut at its 2 MB leaves out what's past the cut; `secret-candidate` keeps a file's first finding per session,
+  and gitleaks runs twice at each snapshot, on the diff and on the first snapshot's, which is the same each time;
   `kb loops` reads `state.db` as immutable while no `-wal` is beside it, which a fabricd starting during the read could
   tear; outside git, `kb loops` names the project by its folder while the tracker files a session there under
   agentsview's name for it, so a folder's own loops need `--project` with that name; a test file moved (`git mv`,
@@ -1693,7 +1694,8 @@ them on the desktop; per-agent slash commands for catch-up, Cursor hooks if lag 
 - Rules: unit test per rule on diff/command fixtures, positive and negative (including `docs-drift`); weekly review
   of panel false positives.
 - Loops: fixtures where the same skip appears in two sessions (one loop, two evidence entries), a marked line moves
-  (same loop), a marker is removed (closed), and a closed marker comes back (reopened).
+  (same loop), a marker's loop is dismissed and another session raises it again (reopened), and a claim is followed
+  by its session's passing run (closed).
 - Failure detection: per-agent fixtures of failing shell commands, failed edits and MCP tool errors, including
   Codex code-mode scripts (`Script failed`), Copilot's `errored` edits with no stored error text, and commands that
   end in `; echo EXIT:$?`.

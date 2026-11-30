@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS flags (
     once TEXT NOT NULL,           -- '' but for a claim, each its own: its ordinal
     UNIQUE (session_id, rule, subject, once)  -- a session's diff shows a marker at each turn end: kept once
 );
+CREATE INDEX IF NOT EXISTS flags_by_key ON flags (workspace, project, rule, subject);  -- a loop's evidence
 CREATE TABLE IF NOT EXISTS loops (
     id INTEGER PRIMARY KEY,
     workspace TEXT NOT NULL,

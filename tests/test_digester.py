@@ -662,7 +662,7 @@ def test_a_session_first_read_after_it_went_quiet_still_gets_the_rules_on_its_co
     assert loops(lab, "--flags") == ["flag  destructive-cmd  2026-11-20 09:31  claude  s1 #1  rm -rf build"]
 
 
-def test_a_marked_file_swapped_for_a_fifo_is_neither_waited_on_nor_taken_as_gone(lab: Lab) -> None:
+def test_a_marked_file_swapped_for_a_fifo_isnt_waited_on(lab: Lab) -> None:
     turn(lab.source, "s1", T0)
     lab.step(T0 + 3 * SECOND)
     (lab.repo / "tests").mkdir()

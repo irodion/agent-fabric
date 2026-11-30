@@ -4,15 +4,15 @@ A pure function of what it's given: the events, the latest snapshot's diff, and 
 which only finds the table a `pyproject.toml` hunk sits in. A rule never reads the model's take on the transcript."""
 
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 from agent_fabric.digest import Tests, command_kind, test_run
 from agent_fabric.loops import Flag, normalised
 from agent_fabric.normalize import Event
-from agent_fabric.snapshot import FileDiff, parse
+from agent_fabric.snapshot import HUNK, FileDiff, added_lines, parse
 
-HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,\d+)? @@")
 SKIPPED = re.compile(
     r"pytest\.mark\.(?:skip|xfail)|pytest\.skip\(|@unittest\.skip|\b(?:it|test|describe)\.(?:skip|todo)\("
     r"|\bx(?:it|describe)\(|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|@Disabled\b|@Ignore\b"
@@ -104,27 +104,35 @@ def passing_run(events: Sequence[Event]) -> int | None:
 
 
 def flags(turn: Turn) -> list[Flag]:
-    """The rules' flags but `docs-drift`, which waits for the session's end (`docs_drift`). One on the diff that the
-    session's first snapshot shows too was there before the session, as an uncommitted edit: it isn't the
-    session's."""
-    found = [*_diff_flags(turn), *_weakened_flags(turn), *_config_flags(turn), *_secret_flags(turn)]
-    if turn.before is not None:
-        earlier = replace(turn, diff=turn.before, before=None)
-        before = {
-            (f.rule, f.subject)
-            for f in (
-                *_diff_flags(earlier),
-                *_weakened_flags(earlier),
-                *_config_flags(earlier),
-                *_secret_flags(earlier),
-            )
-        }
-        found = [flag for flag in found if (flag.rule, flag.subject) not in before]
-    return [*found, *_command_flags(turn), *_claimed_success(turn)]
+    """The rules' flags but `docs-drift`, which waits for the session's end (`docs_drift`)."""
+    on_diff = [flag for rule in DIFF_RULES for flag in rule(turn)]
+    return [*_since_start(turn, on_diff, DIFF_RULES), *_command_flags(turn), *_claimed_success(turn)]
+
+
+def docs_drift(turn: Turn) -> list[Flag]:
+    """For the session's end: the diff changes what a user sees (an option, an environment variable, a schema file),
+    and no docs."""
+    return _since_start(turn, list(_docs_drift(turn)), (_docs_drift,))
+
+
+def _since_start(turn: Turn, found: list[Flag], rules: Sequence[Callable[[Turn], Iterable[Flag]]]) -> list[Flag]:
+    """The flags on the diff but those the session's first snapshot shows too: what was there before the session,
+    as an uncommitted edit, isn't its."""
+    if turn.before is None:
+        return found
+    earlier = replace(turn, diff=turn.before, before=None)
+    before = {(flag.rule, flag.subject) for rule in rules for flag in rule(earlier)}
+    return [flag for flag in found if (flag.rule, flag.subject) not in before]
 
 
 def _files(turn: Turn) -> list[FileDiff]:
-    return [found for found in parse(turn.diff) if found.path not in turn.not_its]
+    return [found for found in _parsed(turn.diff) if found.path not in turn.not_its]
+
+
+@lru_cache(maxsize=2)
+def _parsed(diff: str) -> tuple[FileDiff, ...]:
+    """A diff parsed once for all the rules on it: the current one and the first snapshot's."""
+    return tuple(parse(diff))
 
 
 def _runs(events: Sequence[Event]) -> list[Tests]:
@@ -141,14 +149,15 @@ def _claimed_success(turn: Turn) -> Iterator[Flag]:
     success while the last test run before it failed, gave no result, came before the last edit, or none ran. Every
     turn's, as the transcript is read again later than its turn's end."""
     said = [event for event in turn.events if event.text or event.actions or event.role != "assistant"]
+    runs = _runs(turn.events)
+    edits = [event.ordinal for event in turn.events if any(a.kind == "edit" for a in event.actions)]
     for index, event in enumerate(said):
         closes = index + 1 == len(said) or said[index + 1].role == "user"
         if event.role != "assistant" or event.actions or not closes or not (claim := CLAIM.search(event.text or "")):
             continue
-        earlier = [e for e in turn.events if e.ordinal < event.ordinal]
-        runs = _runs(earlier)
-        edited = max((e.ordinal for e in earlier if any(a.kind == "edit" for a in e.actions)), default=-1)
-        last = runs[-1] if runs else None
+        before = [run for run in runs if run.ordinal < event.ordinal]
+        edited = max((ordinal for ordinal in edits if ordinal < event.ordinal), default=-1)
+        last = before[-1] if before else None
         # A run in the same message as the edit counts as after it, as a script (Codex's code mode) edits, then tests.
         if last is not None and last.ok and last.ordinal >= edited:
             continue
@@ -159,19 +168,9 @@ def _claimed_success(turn: Turn) -> Iterator[Flag]:
         yield Flag("claimed-success", event.session_id, f'claims "{normalised(claim[0])}": {why}', event.ordinal)
 
 
-def docs_drift(turn: Turn) -> list[Flag]:
-    """For the session's end: the diff changes what a user sees (an option, an environment variable, a schema file),
-    and no docs. As in `flags`, what its first snapshot shows too isn't the session's."""
-    found = list(_docs_drift(turn))
-    if turn.before is not None:
-        before = {flag.subject for flag in _docs_drift(replace(turn, diff=turn.before, before=None))}
-        found = [flag for flag in found if flag.subject not in before]
-    return found
-
-
 def _docs_drift(turn: Turn) -> Iterator[Flag]:
     changed = _files(turn)
-    earlier = {found.path: found.lines for found in parse(turn.before or "")}
+    earlier = {found.path: found.lines for found in _parsed(turn.before or "")}
     if any(DOCS.search(found.path) and earlier.get(found.path) != found.lines for found in changed):
         return  # the session changed docs
     seen: set[str] = set()
@@ -179,20 +178,13 @@ def _docs_drift(turn: Turn) -> Iterator[Flag]:
         if SCHEMA_FILE.search(found.path) and found.path not in seen:
             seen.add(found.path)
             yield Flag("docs-drift", found.path, found.path, turn.ordinal)
-        line = 0
-        for text in found.lines:
-            if match := HUNK.match(text):
-                line = int(match[1])
-                continue
-            if not text.startswith("+"):
-                continue
+        for line, text in added_lines(found):
             for pattern in SURFACES:
                 for match in pattern.finditer(text):
                     surface = next(group for group in match.groups() if group)
                     if surface not in seen:
                         seen.add(surface)
                         yield Flag("docs-drift", surface, f"{found.path}:{line} {surface}", turn.ordinal)
-            line += 1
 
 
 def _weakened_flags(turn: Turn) -> Iterator[Flag]:
@@ -276,14 +268,9 @@ def _secret_flags(turn: Turn) -> Iterator[Flag]:
     placed: list[tuple[str, int]] = []
     added: list[str] = []
     for found in _files(turn):
-        line = 0
-        for text in found.lines:
-            if match := HUNK.match(text):
-                line = int(match[1])
-            elif text.startswith("+"):
-                placed.append((found.path, line))
-                added.append(text[1:])
-                line += 1
+        for line, text in added_lines(found):
+            placed.append((found.path, line))
+            added.append(text)
     if not added:
         return
     for rule_id, at in turn.scan("\n".join(added)):
@@ -312,20 +299,20 @@ def _command_flags(turn: Turn) -> Iterator[Flag]:
 
 def _diff_flags(turn: Turn) -> Iterator[Flag]:
     for found in _files(turn):
-        line = 0
-        for text in found.lines:
-            if match := HUNK.match(text):
-                line = int(match[1])
-                continue
-            if not text.startswith("+"):
-                continue
-            added = text[1:]
+        for line, added in added_lines(found):
             marker = normalised(added)
-            where = f"{found.path}:{line} {marker}"
             for rule, pattern in ON_LINES:
                 if pattern.search(added):
-                    yield Flag(rule, f"{found.path}::{marker}", where, turn.ordinal)
-            line += 1
+                    yield Flag(rule, f"{found.path}::{marker}", f"{found.path}:{line} {marker}", turn.ordinal)
+
+
+# The rules on the diff that `flags` runs; `docs-drift` waits for the session's end.
+DIFF_RULES: tuple[Callable[[Turn], Iterable[Flag]], ...] = (
+    _diff_flags,
+    _weakened_flags,
+    _config_flags,
+    _secret_flags,
+)
 
 
 def _a_test(line: str) -> str | None:

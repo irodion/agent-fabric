@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from agent_fabric.capture import Message, SessionMeta
 from agent_fabric.normalize import ERRORS, Action, events, shows_files
 from agent_fabric.pages import name_part, sessions_folder
-from agent_fabric.snapshot import MAX_DIFF, Snapshot, parse
+from agent_fabric.snapshot import MAX_DIFF, Snapshot, added_lines, parse
 
 SCHEMA = "fabric.digest/1"
 HARD_CAP = 200_000  # bytes; sections are cut to fit, the front matter never
@@ -122,7 +122,6 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x
 LINE_ENDS = re.compile(r"\r\n?")  # Markdown's, with `\n`: a bare `\r` ends a line too
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)$")  # Markdown's: at most 3 spaces in
 EXIT_HEADER = re.compile(r"Exit code \d+\s*$")
-HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,\d+)? @@")
 
 # What each test runner prints of its counts and its failures; a package script (`pnpm test`) may run any of them.
 COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed|todo)\b")
@@ -527,18 +526,12 @@ def _changes(first: Snapshot | None, last: Snapshot | None) -> _Section:
 def _markers(diff: str) -> Iterable[str]:
     """TODO/FIXME/HACK, skipped tests and lint suppressions on lines the diff adds."""
     for found in parse(diff):
-        line = 0
-        for text in found.lines:
-            if match := HUNK.match(text):
-                line = int(match[1])
-            elif text.startswith("+"):
-                added = text[1:]
-                for kind, pattern in MARKERS:
-                    if pattern.search(added):
-                        shown = added.strip()[:MAX_MARKER]
-                        yield f"- {kind} · `{_inline(found.path)}:{line}` · `{_inline(shown)}`"
-                        break
-                line += 1
+        for line, added in added_lines(found):
+            for kind, pattern in MARKERS:
+                if pattern.search(added):
+                    shown = added.strip()[:MAX_MARKER]
+                    yield f"- {kind} · `{_inline(found.path)}:{line}` · `{_inline(shown)}`"
+                    break
 
 
 # ── helpers ───────────────────────────────────────────────────────────────
