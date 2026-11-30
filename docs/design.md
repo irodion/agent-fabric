@@ -1585,11 +1585,11 @@ its arguments run against the Go binary too before the Python piece is removed. 
 1. `kb hook`: the smallest piece with a fixed contract (each agent's events and output, the markers, exit 0 on any
    error). Done (2026-11-30): `kb-go hook`, which the agents' hook entries run directly (§4.10), passes the Python
    hook's tests, run on the binary with the clock in `KB_NOW`, which only `hook` reads. To find the project and its
-   workspace, it reads git, `[[workspace]]` roots (BurntSushi's TOML, which reads TOML 1.1 as Python 3.14's tomllib
-   does) and the inbox's note format the way Python does, until step 3 ports those readers. Python keeps reading the
-   markers, for `kb note` and `kb doctor`. Its known gaps are input no agent sends: a number past a float's range, a
-   lone surrogate escape, `NaN`; and a config in TOML 1.1's own syntax, which Python 3.13's tomllib refuses and the
-   hooks read, so that `kb note` can stop on a config the reminder took.
+   workspace, it reads git, `[[workspace]]` roots (BurntSushi's TOML) and the inbox's note format the way Python
+   does, until step 3 ports those readers. Python keeps reading the markers, for `kb note` and `kb doctor`. Its known
+   gaps are input no agent sends: a number past a float's range, a lone surrogate escape, `NaN`; and a config in TOML
+   1.1's own syntax (a newline in an inline table, `\e`, a time without seconds), which BurntSushi v1.6 reads and
+   tomllib refuses, 3.14's too (2026-11-30): the reminder can count a workspace whose config `kb note` stops on.
 2. `fabricd` with the capture, normalizer, tracker and digester under it: the long-running process.
 3. The rest of `kb`: `note` and `inbox`, then `doctor` and `setup`, then `ingest` and `lint`.
 
