@@ -182,6 +182,7 @@ class Digester:
                 scan=self._scan,
                 before=snapshot.whole_files(first) if first else None,
                 not_its=not_its,
+                ended=finalized,
             )
             seen = Seen(
                 session.id,
