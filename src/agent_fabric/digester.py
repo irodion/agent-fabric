@@ -27,7 +27,7 @@ from typing import Any, NoReturn
 from agent_fabric import digest, normalize, rules, snapshot, writer
 from agent_fabric.capture import CaptureError
 from agent_fabric.config import read_config
-from agent_fabric.loops import Loops, Seen
+from agent_fabric.loops import Flag, Loops, Seen
 from agent_fabric.secretgate import GateUnavailable, findings
 from agent_fabric.snapshot import Snapshot
 from agent_fabric.tracker import IDLE, POLL, Change, Feed, Tracked, Tracker, connect
@@ -191,12 +191,20 @@ class Digester:
                 session.project,
                 passed=rules.passing_run(found),
             )
-            raised = [*rules.flags(turn), *(self._loops.drift(session.id) if finalized else ())]
-            self._loops.observe(seen, raised, now)
+            self._loops.observe(seen, [*rules.flags(turn), *(self._drift(session.id) if finalized else ())], now)
             if taken is not None:
                 self._loops.keep_drift(session.id, rules.docs_drift(turn))
         except Exception:
             log.exception("the rules on %s failed", session.id)
+
+    def _drift(self, session_id: str) -> list[Flag]:
+        """The `docs-drift` flags its last snapshot kept; none where they can't be read, which mustn't cost the
+        session's other flags at its end."""
+        try:
+            return self._loops.drift(session_id)
+        except Exception:
+            log.exception("the docs-drift of %s at its end couldn't be read", session_id)
+            return []
 
     def _scan(self, text: str) -> list[tuple[str, int]]:
         """gitleaks for `secret-candidate`; where it can't run, the rule finds nothing, and says why once."""
