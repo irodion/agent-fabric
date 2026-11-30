@@ -1,5 +1,6 @@
 """Seam A: the `kb` CLI called in-process, with its environment, folder, stdin and clock passed in."""
 
+import contextlib
 import io
 import json
 import os
@@ -153,8 +154,41 @@ def kb_go(tmp_path_factory: pytest.TempPathFactory) -> Path:
     as it (docs/design.md §6)."""
     binary = tmp_path_factory.mktemp("kb-go") / "kb-go"
     source = Path(agent_fabric.__file__).parents[2] / "go"
-    subprocess.run(["go", "build", "-o", str(binary), "./cmd/kb-go"], cwd=source, check=True)
+    subprocess.run(["go", "build", "-o", str(binary), "./cmd/kb-go"], cwd=source, env=go_env(source), check=True)
     return binary
+
+
+def go_env(source: Path) -> dict[str, str]:
+    """Go's settings as scripts/check.sh's go_env makes them, for `uv run pytest` alone too: in an agent's sandbox the
+    real caches are read-only, so the build cache moves into TMPDIR, and the module cache too where it lacks one of
+    the module's."""
+    env = os.environ | {"GOTOOLCHAIN": "local", "GOFLAGS": "-mod=readonly"}
+    tmp = Path(os.environ.get("TMPDIR", "/tmp"))
+
+    def setting(name: str) -> Path:
+        done = subprocess.run(["go", "env", name], env=env, capture_output=True, text=True, check=True)
+        return Path(done.stdout.strip())
+
+    cache = setting("GOCACHE")
+    with contextlib.suppress(OSError):
+        cache.mkdir(parents=True, exist_ok=True)  # a first run: no cache yet, which doesn't make it read-only
+    if not os.access(cache, os.W_OK):
+        env["GOCACHE"] = str(tmp / "go-build")
+    if not os.access(setting("GOMODCACHE"), os.W_OK):
+        listed = subprocess.run(
+            ["go", "list", "-deps", "-test", "./..."],
+            cwd=source,
+            env=env | {"GOPROXY": "off"},
+            capture_output=True,
+            check=False,
+        )
+        if listed.returncode:
+            env |= {
+                "GOPATH": str(tmp / "go"),
+                "GOMODCACHE": str(tmp / "go/pkg/mod"),
+                "GOFLAGS": "-mod=readonly -modcacherw",
+            }
+    return env
 
 
 @dataclass

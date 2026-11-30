@@ -622,9 +622,9 @@ def _hand_to_go(argv: list[str]) -> typing.NoReturn:
     scripts/install.sh put beside this `kb`, else one on PATH. Beside it only where kb was started by a path: a bare
     name (`python -c`'s `-c`) would look in the current folder. `kb hook` runs here from the entries an earlier
     `kb doctor --fix` wrote, until the next one writes `kb-go hook`."""
-    beside = Path(sys.argv[0]).parent / "kb-go"
+    beside = os.path.join(os.path.dirname(sys.argv[0]), "kb-go")  # not Path, which drops ./ and so names PATH's
     try:
-        os.execvp(str(beside) if os.sep in sys.argv[0] and os.access(beside, os.X_OK) else "kb-go", ["kb-go", *argv])
+        os.execvp(beside if os.sep in sys.argv[0] and os.access(beside, os.X_OK) else "kb-go", ["kb-go", *argv])
     except OSError as error:
         if argv[0] == "hook":  # an agent's hook never fails: kb doctor names the missing kb-go (docs/design.md §4.10)
             sys.exit(0)

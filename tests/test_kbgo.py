@@ -84,6 +84,28 @@ def test_kb_hook_without_kb_go_says_nothing_rather_than_fail(tmp_path: Path) -> 
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
+def test_kb_started_as_dot_slash_kb_runs_the_kb_go_beside_it(tmp_path: Path) -> None:
+    installed, elsewhere = tmp_path / "bin", tmp_path / "elsewhere"
+    installed.mkdir()
+    elsewhere.mkdir()
+    kb = installed / "kb"
+    kb.write_text(f"#!{sys.executable}\nfrom agent_fabric.cli import main\nmain()\n")
+    kb.chmod(0o755)
+    for folder in (installed, elsewhere):
+        stub = folder / "kb-go"
+        stub.write_text(f'#!/bin/sh\necho "{folder.name}"\n')
+        stub.chmod(0o755)
+    done = subprocess.run(
+        ["./kb", "mcp"],
+        cwd=installed,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": str(elsewhere), "HOME": "/"},
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, "bin\n", "")
+
+
 def test_kbs_help_names_the_commands_kb_go_serves(tmp_path: Path) -> None:
     done = subprocess.run([*KB, "--help"], capture_output=True, text=True, check=False, env={"HOME": str(tmp_path)})
     assert done.returncode == 0

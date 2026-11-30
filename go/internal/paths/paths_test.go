@@ -67,4 +67,8 @@ func TestTildeAndExpandReadTheHomeFolderAsTheyDoInPython(t *testing.T) {
 	if _, err := paths.Tilde("/x", paths.Env{}); err == nil {
 		t.Error("Tilde worked without HOME")
 	}
+	// An empty HOME is Python's Path("."), which holds no absolute path.
+	if got, err := paths.Tilde("/srv/x", paths.Env{"HOME": ""}); got != "/srv/x" || err != nil {
+		t.Errorf("Tilde with HOME empty = %q, %v; want /srv/x", got, err)
+	}
 }
