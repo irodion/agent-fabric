@@ -1589,7 +1589,8 @@ its arguments run against the Go binary too before the Python piece is removed. 
    does, until step 3 ports those readers. Python keeps reading the markers, for `kb note` and `kb doctor`. Its known
    gaps are input no agent sends: a number past a float's range, a lone surrogate escape, `NaN`; and a config in TOML
    1.1's own syntax (a newline in an inline table, `\e`, a time without seconds), which BurntSushi v1.6 reads and
-   tomllib refuses, 3.14's too (2026-11-30): the reminder can count a workspace whose config `kb note` stops on.
+   tomllib refuses in 3.13 and 3.14 (2026-11-30): the reminder can count a workspace whose config `kb note` stops
+   on. It closes where tomllib reads TOML 1.1.
 2. `fabricd` with the capture, normalizer, tracker and digester under it: the long-running process.
 3. The rest of `kb`: `note` and `inbox`, then `doctor` and `setup`, then `ingest` and `lint`.
 
