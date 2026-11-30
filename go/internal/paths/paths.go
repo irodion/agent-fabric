@@ -133,8 +133,8 @@ func Depth(path string) int {
 // RelativeTo is the path relative to root, by their parts, as Path.relative_to; false where root doesn't hold it.
 func RelativeTo(path, root string) (string, bool) {
 	p, r := parts(path), parts(root)
-	if len(p) < len(r) {
-		return "", false
+	if len(p) < len(r) || strings.HasPrefix(path, "/") != strings.HasPrefix(root, "/") {
+		return "", false // an absolute path is in no relative folder, "" among them, nor the other way round
 	}
 	for i := range r {
 		if p[i] != r[i] {

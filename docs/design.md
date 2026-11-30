@@ -1588,7 +1588,8 @@ its arguments run against the Go binary too before the Python piece is removed. 
    workspace, it reads git, `[[workspace]]` roots (BurntSushi's TOML, which reads TOML 1.1 as Python 3.14's tomllib
    does) and the inbox's note format the way Python does, until step 3 ports those readers. Python keeps reading the
    markers, for `kb note` and `kb doctor`. Its known gaps are input no agent sends: a number past a float's range, a
-   lone surrogate escape, `NaN`.
+   lone surrogate escape, `NaN`; and a config in TOML 1.1's own syntax, which Python 3.13's tomllib refuses and the
+   hooks read, so that `kb note` can stop on a config the reminder took.
 2. `fabricd` with the capture, normalizer, tracker and digester under it: the long-running process.
 3. The rest of `kb`: `note` and `inbox`, then `doctor` and `setup`, then `ingest` and `lint`.
 
