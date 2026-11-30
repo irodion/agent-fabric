@@ -127,7 +127,7 @@ def docs_drift(turn: Turn) -> list[Flag]:
 def _since_start(turn: Turn, found: list[Flag], rules: Sequence[Callable[[Turn], Iterable[Flag]]]) -> list[Flag]:
     """The flags on the diff but those the session's first snapshot shows too: what was there before the session,
     as an uncommitted edit, isn't its."""
-    if turn.before is None:
+    if turn.before is None or not found:  # nothing to drop: no need to run the rules, gitleaks among them, again
         return found
     earlier = replace(turn, diff=turn.before, before=None)
     before = {(flag.rule, flag.subject) for rule in rules for flag in rule(earlier)}
