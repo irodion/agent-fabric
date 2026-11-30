@@ -13,12 +13,16 @@ from agent_fabric.loops import Flag, normalised
 from agent_fabric.normalize import Event
 from agent_fabric.snapshot import HUNK, FileDiff, added_lines, parse
 
-SKIPPED = re.compile(
+SKIPS = (
     r"pytest\.mark\.(?:skip|xfail)|pytest\.skip\(|@unittest\.skip|\b(?:it|test|describe)\.(?:skip|todo)\("
-    r"|(?<![\w.])x(?:it|describe)\(\s*['\"`]|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|@Disabled\b|@Ignore\b"
+    r"|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|@Disabled\b|@Ignore\b"
 )
-# A bare `fit(` or `xit(` is a test only with a title: not `clf.fit(`, nor a fitting helper's `fit(X, y)`.
-FOCUSED = re.compile(r"\b(?:it|test|describe|context)\.only\(|(?<![\w.])f(?:it|describe)\(\s*['\"`]")
+FOCUSES = r"\b(?:it|test|describe|context)\.only\("
+# A bare `xit(` or `fit(`: in a test file whatever its title (`fdescribe(Foo.name, …)`); elsewhere only with a quoted
+# one, as `clf.fit(x, y)` and a fitting helper's `fit(X, y)` are no tests.
+BARE_X, BARE_F, TITLED = r"(?<![\w.])x(?:it|describe)\(", r"(?<![\w.])f(?:it|describe)\(", r"\s*['\"`]"
+SKIPPED_IN_TESTS, SKIPPED = re.compile(f"{SKIPS}|{BARE_X}"), re.compile(f"{SKIPS}|{BARE_X}{TITLED}")
+FOCUSED_IN_TESTS, FOCUSED = re.compile(f"{FOCUSES}|{BARE_F}"), re.compile(f"{FOCUSES}|{BARE_F}{TITLED}")
 SUPPRESSED = re.compile(
     r"#\s*noqa\b|type:\s*ignore|pyright:\s*ignore|eslint-disable|@ts-(?:ignore|expect-error|nocheck)"
     r"|//\s*nolint\b|#\[allow\(|biome-ignore|pylint:\s*disable|rubocop:disable|NOSONAR|shellcheck disable"
@@ -34,6 +38,12 @@ DEBT = re.compile(
 ON_LINES = (
     ("test-disabled", SKIPPED),
     ("test-focused", FOCUSED),
+    ("lint-suppressed", SUPPRESSED),
+    ("debt-marker", DEBT),
+)
+ON_LINES_IN_TESTS = (
+    ("test-disabled", SKIPPED_IN_TESTS),
+    ("test-focused", FOCUSED_IN_TESTS),
     ("lint-suppressed", SUPPRESSED),
     ("debt-marker", DEBT),
 )
@@ -326,9 +336,10 @@ def _diff_flags(turn: Turn) -> Iterator[Flag]:
     for found in turn.files:
         if PROSE.search(found.path):
             continue
+        rules = ON_LINES_IN_TESTS if TEST_PATH.search(found.path) else ON_LINES
         for line, added in added_lines(found):
             marker = normalised(added)
-            for rule, pattern in ON_LINES:
+            for rule, pattern in rules:
                 if pattern.search(added):
                     yield Flag(rule, f"{found.path}::{marker}", f"{found.path}:{line} {marker}", turn.ordinal)
 

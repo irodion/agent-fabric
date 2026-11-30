@@ -855,8 +855,8 @@ change tick → fetch messages from last ordinal → normalize → rules (sync) 
 
 | Rule id | Detects | Opens loop |
 |---|---|---|
-| `test-disabled` | added `@pytest.mark.skip/xfail`, `pytest.skip(`, `it/test/describe.skip(`, `xit(`, `@Disabled`, `@Ignore`, `t.Skip(`, `#[ignore]` | yes |
-| `test-focused` | added `.only(`, `fit(` | yes |
+| `test-disabled` | added `@pytest.mark.skip/xfail`, `pytest.skip(`, `it/test/describe.skip(`, `xit(` (outside a test file, with a quoted title), `@Disabled`, `@Ignore`, `t.Skip(`, `#[ignore]` | yes |
+| `test-focused` | added `.only(`, `fit(` (outside a test file, with a quoted title) | yes |
 | `test-weakened` | removed assert/expect lines without replacement, `==`→`>=` in asserts, test deletion, snapshot update flags, narrowed test command (`-k`, `--deselect`) | yes |
 | `lint-suppressed` | added `# type: ignore`, `# noqa`, `eslint-disable`, `@ts-ignore`, `#[allow(…)]` | yes |
 | `debt-marker` | added `TODO/FIXME/HACK/XXX`, `NotImplementedError`, stub returns | yes |
@@ -917,8 +917,9 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
   marker was still elsewhere. Until the panel, loops of fixed markers wait in `kb loops` for `kb loop close`. The
   marker rules run on every file but prose, by its extension (`*.md`, `*.markdown`, `*.rst`, `*.adoc`), which
   quotes markers; code in `docs/` and files such as `CMakeLists.txt` count. They run outside test folders too, as
-  tests live in `src/lib.rs`, `app/tests.py` and `*.cy.ts`; so a bare `fit(` or `xit(` counts only with a title as
-  its first argument, which `clf.fit(x, y)` and a fitting helper's `fit(X, y)` haven't.
+  tests live in `src/lib.rs`, `app/tests.py` and `*.cy.ts`. A bare `fit(` or `xit(` counts in a test file whatever
+  its first argument (`fdescribe(LoginComponent.name, …)`), and elsewhere only with a quoted title, which
+  `clf.fit(x, y)` and a fitting helper's `fit(X, y)` haven't.
 - `claimed-success` fires on each turn's closing message: an answer that calls no tool, followed by a prompt, or the
   session's last message once the session has ended. Not the last message before then, as a transcript read
   mid-turn can end on the text an agent writes before its next tool call; so a session's last claim shows after the
@@ -971,7 +972,17 @@ Until the panel, `kb loops --flags` lists the flags of the rules that open no lo
 
 The patterns are a first cut. Each code review round of this work found more of their false positives (`clf.fit(`
 read as a focused test, markers quoted in docs), so they're tuned from real runs rather than by review: a false
-positive seen in a session goes here as a dated finding with its pattern's fix.
+positive seen in a session goes here as a dated finding with its pattern's fix. Known so far (2026-11-30, from review,
+not yet seen in a session):
+
+- Prose is told by its extension, so a `TODO.txt`, a `NOTES.txt` or an extensionless `README` or `CHANGELOG` is read
+  as code, and a TODO written there opens a `debt-marker` loop.
+- The skip and focus patterns run on every file, so plain code that only mentions one opens a loop: a string holding
+  `'pytest.skip('`, a Kotlin `it.skip(1)` on a stream, an annotation named `@Ignore` outside tests.
+- In a test file a bare `fit(` is a focused test whatever its arguments, so a Python test calling a helper named
+  `fit` opens a `test-focused` loop.
+- A session's last claim is checked only in the step that reads its end; where that step fails, as on a database
+  locked too long, the claim isn't recorded, as no change reads that session again.
 
 **SLM.** llama-server on the Arc iGPU (SYCL or Vulkan backend, decided by the spike benchmark), Gemma 4 E4B Q4_K_M
 (fallback E2B or Qwen3.5-4B), `cache_prompt` on, one request in flight per session, coalesce while busy. If
