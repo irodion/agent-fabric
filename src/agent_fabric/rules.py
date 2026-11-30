@@ -15,9 +15,10 @@ from agent_fabric.snapshot import HUNK, FileDiff, added_lines, parse
 
 SKIPPED = re.compile(
     r"pytest\.mark\.(?:skip|xfail)|pytest\.skip\(|@unittest\.skip|\b(?:it|test|describe)\.(?:skip|todo)\("
-    r"|\bx(?:it|describe)\(|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|@Disabled\b|@Ignore\b"
+    r"|(?<![\w.])x(?:it|describe)\(\s*['\"`]|\bt\.Skip(?:Now|f)?\(|#\[ignore\]|@Disabled\b|@Ignore\b"
 )
-FOCUSED = re.compile(r"\b(?:it|test|describe|context)\.only\(|(?<![\w.])f(?:it|describe)\(")  # not `clf.fit(`
+# A bare `fit(` or `xit(` is a test only with a title: not `clf.fit(`, nor a fitting helper's `fit(X, y)`.
+FOCUSED = re.compile(r"\b(?:it|test|describe|context)\.only\(|(?<![\w.])f(?:it|describe)\(\s*['\"`]")
 SUPPRESSED = re.compile(
     r"#\s*noqa\b|type:\s*ignore|pyright:\s*ignore|eslint-disable|@ts-(?:ignore|expect-error|nocheck)"
     r"|//\s*nolint\b|#\[allow\(|biome-ignore|pylint:\s*disable|rubocop:disable|NOSONAR|shellcheck disable"
@@ -36,8 +37,7 @@ ON_LINES = (
     ("lint-suppressed", SUPPRESSED),
     ("debt-marker", DEBT),
 )
-IN_TESTS_ONLY = frozenset({"test-disabled", "test-focused"})  # a skip or a focus outside a test file is code or text
-PROSE = re.compile(r"\.(?:md|markdown|rst|txt|adoc)$", re.IGNORECASE)  # with DOCS: text that quotes markers
+PROSE = re.compile(r"\.(?:md|markdown|rst|adoc)$", re.IGNORECASE)  # text that quotes markers, by its extension
 CHECKS_CONFIG = re.compile(
     r"(?:^|/)\.github/workflows/|^\.gitlab-ci\.yml$|(?:^|/)\.pre-commit-config\.yaml$"
     r"|(?:^|/)(?:\.?ruff\.toml|\.?mypy\.ini|\.flake8|\.?pylintrc|pyrightconfig\.json|\.coveragerc|\.?codecov\.ya?ml"
@@ -156,9 +156,9 @@ def _runs(events: Sequence[Event]) -> list[Tests]:
 
 
 def _claimed_success(turn: Turn) -> Iterator[Flag]:
-    """Each turn's closing message (an answer with no tool call, followed by a prompt or by nothing) that claims
-    success while the last test run before it failed, gave no result, came before the last edit, or none ran. Every
-    turn's, as the transcript is read again later than its turn's end."""
+    """Each turn's closing message (an answer with no tool call, followed by a prompt, or the last message once the
+    session has ended) that claims success while the last test run before it failed, passed no test, came before the
+    last edit, or none ran. Every turn's, as the transcript is read again later than its turn's end."""
     said = [event for event in turn.events if event.text or event.actions or event.role != "assistant"]
     runs = _runs(turn.events)
     edits = [event.ordinal for event in turn.events if any(a.kind == "edit" for a in event.actions)]
@@ -322,15 +322,13 @@ def _command_flags(turn: Turn) -> Iterator[Flag]:
 
 
 def _diff_flags(turn: Turn) -> Iterator[Flag]:
-    """The markers on added lines: in source files, not in docs or prose, which quote them; a skip or a focus only in
-    a test file."""
+    """The markers on added lines, in any file but prose, which quotes them."""
     for found in turn.files:
-        if PROSE.search(found.path) or DOCS.search(found.path):
+        if PROSE.search(found.path):
             continue
-        rules = [(r, p) for r, p in ON_LINES if r not in IN_TESTS_ONLY or TEST_PATH.search(found.path)]
         for line, added in added_lines(found):
             marker = normalised(added)
-            for rule, pattern in rules:
+            for rule, pattern in ON_LINES:
                 if pattern.search(added):
                     yield Flag(rule, f"{found.path}::{marker}", f"{found.path}:{line} {marker}", turn.ordinal)
 

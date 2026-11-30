@@ -410,9 +410,11 @@ def test_a_last_message_read_mid_turn_isnt_a_closing_claim_until_the_session_end
     assert claims(*transcript, ended=True) == [("s1", 3)]
 
 
-def test_skip_and_focus_patterns_count_only_in_test_files() -> None:
-    diff = a_diff("src/train.py", "@@ -1,0 +2,2 @@\n+clf.fit(train_x, train_y)\n+skip = 'pytest.skip(1)'\n") + a_diff(
-        "web/app.test.ts", "@@ -1,0 +2 @@\n+fit('retries', () => {\n"
+def test_a_bare_fit_or_xit_is_a_test_only_with_a_title_whatever_file_it_is_in() -> None:
+    diff = (
+        a_diff("src/train.py", "@@ -1,0 +2 @@\n+clf.fit(train_x, train_y)\n")
+        + a_diff("tests/test_model.py", "@@ -1,0 +2 @@\n+    result = fit(X, y)\n")
+        + a_diff("web/app.test.ts", "@@ -1,0 +2 @@\n+fit('retries', () => {\n")
     )
 
     found = flags(Turn(events=(), diff=diff, ordinal=3))
@@ -422,9 +424,33 @@ def test_skip_and_focus_patterns_count_only_in_test_files() -> None:
     ]
 
 
-def test_markers_in_prose_files_open_no_loop() -> None:
-    diff = a_diff(
-        "docs/design.md", "@@ -1,0 +2,2 @@\n+Quote `# noqa` and `todo!()` here.\n+# TODO: explain\n"
-    ) + a_diff("NOTES.txt", "@@ -1,0 +2 @@\n+FIXME later\n")
+def test_skips_and_focuses_count_wherever_tests_live() -> None:
+    diff = (
+        a_diff("src/lib.rs", "@@ -40,0 +41 @@\n+    #[ignore]\n")
+        + a_diff("app/tests.py", "@@ -3,0 +4 @@\n+@unittest.skip('slow')\n")
+        + a_diff("cypress/e2e/login.cy.ts", "@@ -1,0 +2 @@\n+it.only('logs in', () => {\n")
+    )
 
-    assert flags(Turn(events=(), diff=diff, ordinal=3)) == []
+    found = flags(Turn(events=(), diff=diff, ordinal=3))
+
+    assert [(flag.rule, flag.subject.split("::")[0]) for flag in found] == [
+        ("test-disabled", "src/lib.rs"),
+        ("test-disabled", "app/tests.py"),
+        ("test-focused", "cypress/e2e/login.cy.ts"),
+    ]
+
+
+def test_markers_in_prose_open_no_loop_but_in_code_beside_docs_they_do() -> None:
+    diff = (
+        a_diff("docs/design.md", "@@ -1,0 +2,2 @@\n+Quote `# noqa` and `todo!()` here.\n+# TODO: explain\n")
+        + a_diff("NOTES.rst", "@@ -1,0 +2 @@\n+FIXME later\n")
+        + a_diff("docs/conf.py", "@@ -1,0 +2 @@\n+import theme  # noqa\n")
+        + a_diff("CMakeLists.txt", "@@ -1,0 +2 @@\n+# TODO: fix linking\n")
+    )
+
+    found = flags(Turn(events=(), diff=diff, ordinal=3))
+
+    assert [(flag.rule, flag.subject.split("::")[0]) for flag in found] == [
+        ("lint-suppressed", "docs/conf.py"),
+        ("debt-marker", "CMakeLists.txt"),
+    ]
