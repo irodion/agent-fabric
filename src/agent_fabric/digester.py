@@ -144,7 +144,8 @@ class Digester:
         # longer its alone, as a later session may have changed it. The test is the tracker's own.
         idle = now - min(session.active_at, session.changed_at) >= self._idle
         if session.state != "active" or idle or session.cwd is None or not Path(session.cwd).is_dir():
-            self._observe(session, now, None)  # its transcript is still its own
+            # Its transcript is still its own; once it has ended, its last message closes its last turn.
+            self._observe(session, now, None, ended=session.state != "active")
             return
         taken = snapshot.take(Path(session.cwd), now, datetime.fromisoformat(row["first_seen"]))
         if taken is not None:  # else outside git, or git couldn't read it: the next turn end tries again
@@ -155,7 +156,9 @@ class Digester:
                 )
         self._observe(session, now, taken)
 
-    def _observe(self, session: Tracked, now: datetime, taken: Snapshot | None, *, finalized: bool = False) -> None:
+    def _observe(
+        self, session: Tracked, now: datetime, taken: Snapshot | None, *, finalized: bool = False, ended: bool = False
+    ) -> None:
         """The observer's rules (docs/design.md §4.8). Those on the transcript, read again whole, run every time;
         those on the checkout only on a snapshot this step took, `taken`, against the session's first, as what the
         checkout held then isn't the session's: a stored one may show another branch than the checkout's now. At its
@@ -182,7 +185,7 @@ class Digester:
                 scan=self._scan,
                 before=snapshot.whole_files(first) if first else None,
                 not_its=not_its,
-                ended=finalized,
+                ended=finalized or ended,
             )
             seen = Seen(
                 session.id,
