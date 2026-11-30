@@ -75,6 +75,7 @@ class Flag:
     subject: str  # the loop's key within its project and rule (§4.8)
     detail: str  # where it fired: a file and line with the line's text, or the command
     ordinal: int  # the message that is its evidence
+    file: str = ""  # the file a rule on the diff found it in; '' for a command or a claim
     # the whole line or command it was found in, uncut, for gitleaks to vet before it's kept (§7); never kept itself
     source: str = field(default="", compare=False, repr=False)
 

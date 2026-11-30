@@ -156,12 +156,15 @@ def _vetted(turn: Turn, found: list[Flag]) -> list[Flag]:
 
 
 def _withheld(flag: Flag, why: str) -> Flag:
-    """The flag with its text withheld: its file, where it has one, and a hash of the redacted text, which keeps its
-    loop's key the same from one turn to the next."""
+    """The flag with its text withheld: its file, which a rule on the diff sets apart from its text, and a hash of the
+    redacted text, which keeps its loop's key the same from one turn to the next. Nothing is parsed back out of the
+    subject or the detail: they're an agent's text, a command's `::` among it."""
     digest = hashlib.sha256(redact(flag.source).encode()).hexdigest()[:12]
-    path = flag.subject.split("::", 1)[0] if "::" in flag.subject else ""
-    subject = f"{path}::[withheld {digest}]" if path else f"[withheld {digest}]"
-    return Flag(flag.rule, subject, f"{path} [withheld: {why}]" if path else f"[withheld: {why}]", flag.ordinal)
+    if not flag.file:
+        return Flag(flag.rule, f"[withheld {digest}]", f"[withheld: {why}]", flag.ordinal)
+    return Flag(
+        flag.rule, f"{flag.file}::[withheld {digest}]", f"{flag.file} [withheld: {why}]", flag.ordinal, flag.file
+    )
 
 
 def docs_drift(turn: Turn) -> list[Flag]:
@@ -288,6 +291,7 @@ def _weakened_flags(turn: Turn) -> Iterator[Flag]:
                 f"{found.path}::{shown}",
                 f"{found.path}:{start} {why}: {shown}",
                 turn.ordinal,
+                file=found.path,
                 source=whole,
             )
 
@@ -375,7 +379,7 @@ def _diff_flags(turn: Turn) -> Iterator[Flag]:
             for rule, pattern in rules:
                 if pattern.search(added):
                     where = f"{found.path}:{line} {marker}"
-                    yield Flag(rule, f"{found.path}::{marker}", where, turn.ordinal, source=added)
+                    yield Flag(rule, f"{found.path}::{marker}", where, turn.ordinal, file=found.path, source=added)
 
 
 # The rules on the diff that `flags` runs; `docs-drift` waits for the session's end.
