@@ -12,10 +12,10 @@ var assets embed.FS
 
 // page is layout C1 (docs/design.md §4.8). Everything on it is plain text, escaped: a session's text is the agent's.
 var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago, "pair": pair}).Parse(`
-{{- define "dismiss"}}<form method="post" action="/loops/{{.ID}}/dismiss"><input type="hidden" name="s" value="{{.Shown}}"><button>Dismiss</button></form>{{end -}}
-{{- define "loop"}}<div class="item"><span class="mark {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}"></span>
+{{- define "dismiss"}}<form method="post" action="/loops/{{.Item.ID}}/dismiss"><input type="hidden" name="s" value="{{.View.Selected.ID}}"><button>Dismiss</button></form>{{end -}}
+{{- define "loop"}}{{with .Item}}<div class="item"><span class="mark {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}"></span>
 <div><div><b>L{{.ID}}</b> <span class="rule {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}">{{.Rule}}</span></div><code>{{.Detail}}</code></div>
-{{template "dismiss" .}}</div>{{end -}}
+{{template "dismiss" $}}</div>{{end}}{{end -}}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kb panel</title><link rel="stylesheet" href="/panel.css"><script src="/panel.js" defer></script></head>
@@ -36,10 +36,10 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 <header id="session"><span class="mark {{if .Live}}live{{else}}idle{{end}}"></span><b>{{.Project}}</b><span>{{.Agent}}</span>
 <span class="muted">started {{ago $.Now .Started}}, turn ends: {{.Turns}}</span><span class="mono muted">{{.ID}}</span></header>
 <div class="panes"><div class="pane">
-<section id="own"><h3>Open loops</h3>{{range $.Own}}{{template "loop" .}}{{else}}<p class="none">None from this session.</p>{{end}}</section>
+<section id="own"><h3>Open loops</h3>{{range $.Own}}{{template "loop" (pair $ .)}}{{else}}<p class="none">None from this session.</p>{{end}}</section>
 <section id="carried"><h3>From other sessions in this project</h3>{{range $.Carried}}<div class="item"><span class="mark carried"></span>
 <div><div><b>L{{.ID}}</b> <span class="rule carried">{{.Rule}}</span></div><code>{{.Detail}}</code><div class="sub">from {{.Agent}}, {{ago $.Now .Opened}}</div></div>
-{{template "dismiss" .}}</div>{{else}}<p class="none">None in this project.</p>{{end}}</section>
+{{template "dismiss" (pair $ .)}}</div>{{else}}<p class="none">None in this project.</p>{{end}}</section>
 <section id="flags"><h3>Flags</h3>{{range $.Flags}}<div class="item"><span class="mark risk"></span>
 <div><div><span class="rule risk">{{.Rule}}</span></div><code>{{.Detail}}</code><div class="sub">#{{.Ordinal}}, {{ago $.Now .At}}</div></div><span></span></div>{{else}}<p class="none">None.</p>{{end}}</section>
 </div>
@@ -49,14 +49,14 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 {{else}}<p class="none">No draft yet: one comes at the session's next turn end while it's live.</p>{{end}}</section></div>
 </div></main>{{else}}<main id="detail"><p class="none">No session to show: pick one on the left once fabricd lists one.</p></main>{{end}}
 </div></div></body></html>
-{{define "session"}}{{with .Session}}<a href="/?s={{.ID}}"{{if and $.View.Selected (eq $.View.Selected.ID .ID)}} aria-current="page"{{end}}>
+{{define "session"}}{{with .Item}}<a href="/?s={{.ID}}"{{if and $.View.Selected (eq $.View.Selected.ID .ID)}} aria-current="page"{{end}}>
 <span class="name"><span class="mark {{if .Live}}live{{else}}idle{{end}}"></span><b>{{.Project}}</b><span class="count">{{index $.View.Counts .ID}}</span></span>
 <span class="sub">{{.Agent}}, {{if .Live}}started {{ago $.View.Now .Started}}{{else}}ended {{ago $.View.Now .Last}}{{end}}</span><span class="sub mono">{{.ID}}</span></a>{{end}}{{end}}
 `))
 
-// pair hands a session's row the view it's in.
-func pair(view View, session Session) map[string]any {
-	return map[string]any{"View": view, "Session": session}
+// pair hands a session's row, or a loop's dismiss form, the view it's in: the form returns to the session shown.
+func pair(view View, item any) map[string]any {
+	return map[string]any{"View": view, "Item": item}
 }
 
 // ago says how long before `now` a time was, roughly.

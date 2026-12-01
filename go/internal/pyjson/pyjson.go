@@ -6,8 +6,19 @@ package pyjson
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
+
+// Isoformat writes a time as Python's datetime.isoformat does for one in UTC, as kb's files and state.db hold times.
+func Isoformat(at time.Time) string {
+	at = at.UTC()
+	text := at.Format("2006-01-02T15:04:05")
+	if micro := at.Nanosecond() / 1000; micro != 0 {
+		text += fmt.Sprintf(".%06d", micro)
+	}
+	return text + "+00:00"
+}
 
 // Field is one key of an Object, which keeps its fields in order as a Python dict does.
 type Field struct {

@@ -1055,10 +1055,12 @@ changes on disk, polled every half second.
   its turn end's time, by which the feed puts its summary on that turn end alone. `changes` and `flags` have
   indexes for the panel's reads, so the feed reads its newest rows without sorting the history.
 - **Dismissing.** The panel dismisses a loop whatever its state, as `kb loop close` does, so the loops table's two
-  writers agree (decided 2026-12-01). Four review rounds of an open-only rule each found a bug in what it took (an
-  error page, a silent no-op, a note a link could forge, a race), so the cost is accepted instead: a Dismiss clicked
-  on a page read before a claim's loop closed by itself makes that claim dismissed, and its session's next false
-  claim no longer reopens it. Only claim loops close by themselves, each within its own session.
+  writers leave a loop in the same state (decided 2026-12-01); the panel takes a loop by its id alone, where `kb loop
+  close` takes only the current folder's workspace's. Four review rounds of an open-only rule each found a bug in
+  what it took (an error page, a silent no-op, a note a link could forge, a race), so the cost is accepted instead:
+  a Dismiss clicked on a page read before its loop changed dismisses it as it is now. A claim's loop closed by its
+  passing tests then never reopens on the session's next false claim, and a loop another session's flag reopened is
+  dismissed again, its new flag unseen.
 - **Where it listens.** `[panel] listen`, an IP address and a port, `127.0.0.1:8090` by default; a wildcard or a
   name stops it with exit 2, which `kb doctor` reports, as one serves every network the machine is on and the other
   whatever it resolves to. Each request must name a host the panel answers to: its address, `localhost` on

@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// Poll is how often the event stream looks whether `state.db` changed.
-const Poll = 500 * time.Millisecond
+// poll is how often the event stream looks whether `state.db` changed.
+const poll = 500 * time.Millisecond
 
 // keepAlive is how often an idle stream sends a comment, so that nothing between drops it as dead.
 const keepAlive = 15 * time.Second
@@ -30,7 +30,7 @@ func events(w http.ResponseWriter, r *http.Request, store Store, ending <-chan s
 		fmt.Fprint(w, "event: change\ndata:\n\n")
 	}
 	flusher.Flush()
-	tick, quiet := time.NewTicker(Poll), time.NewTicker(keepAlive)
+	tick, quiet := time.NewTicker(poll), time.NewTicker(keepAlive)
 	defer tick.Stop()
 	defer quiet.Stop()
 	for {
