@@ -39,7 +39,7 @@ IDLE = config.IDLE  # [sessions] idle_minutes' default
 TURN_QUIET = timedelta(seconds=5)
 POLL = 10.0  # seconds between listings
 
-Kind = Literal["started", "turn_end", "finalized", "reopened"]
+Kind = Literal["started", "turn_end", "finalized", "reopened"]  # go/internal/panel's sessions() names each too
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS changes (
     at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS changes_by_session ON changes (session_id, kind);  -- the panel's per session (§4.8)
-CREATE INDEX IF NOT EXISTS changes_by_kind ON changes (kind, at, id);  -- and its feed's turn ends, newest first
+CREATE INDEX IF NOT EXISTS changes_by_kind ON changes (kind, at, id);  -- its feed's turn ends, and its day's sessions
 """
 
 
