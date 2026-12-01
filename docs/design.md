@@ -458,7 +458,8 @@ text of a failed call, which agentsview drops (§4.1). The digest stores an exce
   finalization (new commit). The digest is a pure function of the session's messages + git snapshots, so
   regeneration is byte-stable.
 - The tracker appends `started`, `turn_end`, `finalized` and `reopened` to a table in `state.db`, numbered, so the
-  digester and the panel each read on from their own place and a restart loses none.
+  digester reads on from its own place and a restart loses none. The panel keeps no place: it reads its view again
+  whenever `state.db` changes (§4.8).
 - **The digester** (`digester.py`, 2026-11-22) reads those changes on from its own place. It snapshots a session's
   folder (§4.4) at `started` and `turn_end` while the session is active, and keeps the first and latest. A session
   that finalized before its turn end was read, as after an outage, isn't snapshotted then: the folder is no longer

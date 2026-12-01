@@ -129,7 +129,8 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; "+
 			"connect-src 'self'; form-action 'self'; base-uri 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// Not no-referrer: under it a browser sends `Origin: null` with the page's own dismiss, which is then refused.
+		w.Header().Set("Referrer-Policy", "same-origin")
 		if !hosts[strings.ToLower(r.Host)] {
 			http.Error(w, "kb panel: not a name this panel answers to", http.StatusForbidden)
 			return
