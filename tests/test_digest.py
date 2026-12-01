@@ -106,73 +106,6 @@ def test_a_pasted_block_is_cut_to_its_ends_and_typed_text_stays() -> None:
     assert "log line 10\n" not in text
 
 
-PAYLOAD = "MIIEowIBAAKCAQEA7bq9V0sH0d3xQ8kT2rZ\nk4mF9yP1wN6uL3cB8eR5tY0aQ2vX7jHzKs"
-KEY = f"-----BEGIN RSA PRIVATE KEY-----\n{PAYLOAD}\n-----END RSA PRIVATE KEY-----"
-
-
-def test_a_key_in_a_pasted_block_is_redacted_whole_before_the_block_is_cut() -> None:
-    """Cut first, its BEGIN line would go and its payload stay, which no pattern then knows (CodeRabbit, PR #70)."""
-    lines = [f"log line {i}" for i in range(39)] + KEY.split("\n") + [f"log line {i}" for i in range(43, 50)]
-
-    text = digest([message(4, "user", "\n".join(lines))])
-
-    for line in PAYLOAD.split("\n"):
-        assert line not in text
-
-
-def test_a_key_in_a_failed_commands_output_is_redacted_whole_before_its_tail_is_kept() -> None:
-    # 32 lines: the 30 kept start at the payload's first line, the BEGIN line just before them
-    output = "Exit code 1\n" + KEY + "\n" + "\n".join(f"trace {i}" for i in range(26)) + "\nError: boom"
-
-    text = digest([bash(4, "cat id_rsa && false", output)])
-
-    assert "trace 25" in section(text, "Errors")
-    for line in PAYLOAD.split("\n"):
-        assert line not in text
-
-
-def test_an_unended_key_in_an_output_keeps_the_exit_code_after_it() -> None:
-    """Redacted before the normalizer read it, the key's pattern would run to the end and take `EXIT:1` (Bugbot)."""
-    call = {
-        "tool_name": "bash",
-        "category": "Bash",
-        "input_json": json.dumps({"command": "cat id_rsa; echo EXIT:$?"}),
-        "result_content": f"-----BEGIN RSA PRIVATE KEY-----\n{PAYLOAD}\nEXIT:1",
-        "result_events": [{"status": "completed"}],
-    }
-
-    text = digest([message(4, "assistant", None, tool_calls=[call])])
-
-    assert "| #4 | cat id_rsa; echo EXIT:$? | 1 |" in section(text, "Commands")
-    for line in PAYLOAD.split("\n"):
-        assert line not in text
-
-
-def test_a_token_across_the_first_error_lines_cut_is_redacted_whole() -> None:
-    """Cut first, the token would keep fewer characters than its pattern needs (review of PR #70)."""
-    token = "ghp_" + "A" * 36
-    output = f"Exit code 1\nerror: {'x' * 283} {token}"
-
-    text = digest([bash(4, "deploy", output)])
-
-    assert "ghp_A" not in text
-    assert "[redacted]" in section(text, "Errors")
-
-
-def test_a_test_run_after_an_unended_key_keeps_its_counts() -> None:
-    """Its counts are read from the output as written; only what the digest shows is redacted."""
-    output = f"Exit code 1\n-----BEGIN RSA PRIVATE KEY-----\n{PAYLOAD}\nE AssertionError\n" + (
-        "=========== 1 failed, 3 passed in 0.12s ==========="
-    )
-
-    text = digest([bash(4, "uv run pytest", output)])
-
-    assert "pytest: failed (3 passed, 1 failed, 0 skipped)" in section(text, "Tests")
-    assert 'last_tests: "failed"' in text
-    for line in PAYLOAD.split("\n"):
-        assert line not in text
-
-
 def test_a_fenced_block_with_blank_lines_is_one_pasted_block() -> None:
     code = "```\n" + "\n\n".join(f"x{i}" for i in range(30)) + "\n```"
     text = section(digest([message(0, "user", code)]), "Prompts")
@@ -562,43 +495,6 @@ def test_an_added_line_that_looks_like_a_file_header_is_still_a_line(repo: Path)
     assert snap is not None
     markers = section(digest([message(0, "user", "go")], [snap]), "Markers")
     assert markers == "- todo · `app.py:2` · `++ TODO fix`\n- todo · `app.py:3` · `y = 2  # FIXME`\n"
-
-
-def test_a_key_line_a_marker_matches_is_redacted_with_its_key(repo: Path) -> None:
-    """Redacted alone, the marked line would keep a payload its BEGIN line no longer stands above (CodeRabbit)."""
-    payload = "TODO+3kq9VbX2mR8sT4wY7zA1cD5fG6hJ0lN"
-    (repo / "id_rsa").write_text(f"-----BEGIN RSA PRIVATE KEY-----\n{payload}\n-----END RSA PRIVATE KEY-----\n")
-    git(repo, "add", "id_rsa")  # in the diff, not only named as untracked
-    snap = take(repo, T0, T0)
-    assert snap is not None
-
-    text = digest([message(0, "user", "go")], [snap])
-
-    assert payload not in text
-
-
-def test_a_marker_after_a_key_keeps_its_line_number(repo: Path) -> None:
-    (repo / "k.py").write_text(f"{KEY}\nx = 1\n# TODO fix\n")
-    git(repo, "add", "k.py")
-    snap = take(repo, T0, T0)
-    assert snap is not None
-
-    markers = section(digest([message(0, "user", "go")], [snap]), "Markers")
-
-    assert markers == "- todo · `k.py:6` · `# TODO fix`\n"
-
-
-def test_a_keys_begin_with_no_end_in_one_file_takes_nothing_of_the_next(repo: Path) -> None:
-    kind = "PRIVATE KEY"  # built from parts, as gitleaks reads the two lines together as a key in this file
-    (repo / "a.py").write_text(f'HEADER = "-----BEGIN {kind}-----"\n')
-    (repo / "b.py").write_text(f'# TODO b\nEND = "-----END {kind}-----"\n# FIXME later\n')
-    git(repo, "add", "a.py", "b.py")
-    snap = take(repo, T0, T0)
-    assert snap is not None
-
-    markers = section(digest([message(0, "user", "go")], [snap]), "Markers")
-
-    assert markers == "- todo · `b.py:1` · `# TODO b`\n- todo · `b.py:3` · `# FIXME later`\n"
 
 
 def test_a_path_git_would_quote_comes_out_as_it_is(repo: Path) -> None:

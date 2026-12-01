@@ -591,13 +591,11 @@ For every file written into the wiki repo, in order:
 
 1. Regex redaction: known token shapes (`sk-…`, `ghp_…`, `github_pat_…`, AWS keys, JWTs, `Bearer …`, private key
    blocks), `KEY=value` assignments for secret-looking names, contents of `.env*` files read by tools, email
-   addresses, `/home/<user>` → `~`. The renderer redacts what a section shows whole before the section cuts it
-   (a prompt's pasted block to its ends, a failed command's output to its tail, a file's added lines to its
-   markers), as a cut can leave a key's payload without the BEGIN line its pattern needs (CodeRabbit on PR #70,
-   2026-12-01). What it works out (a test run's counts, a command's kind, an exit code, whether the answer asks)
-   it reads from the text as written, since a key's pattern with no END runs to the end of its text; for the same
-   reason a diff is redacted one file at a time, and each commit subject on its own. The whole digest is redacted
-   again before it's written. A draft is the same render.
+   addresses, `/home/<user>` → `~`. A known gap (CodeRabbit on PR #70, 2026-12-01): the renderer cuts a pasted
+   block to its ends and a failed command's output to its tail before the digest is redacted, so a cut can keep a
+   private key's payload without the BEGIN line its pattern needs, in a digest and in the panel's draft. Redacting
+   each text before its cut is on branch `digest-redaction`, held back as `redact`'s secret-name pattern takes
+   quadratic time on a long unbroken line (66 s for 200 KB), which the whole drafts and digests pay too.
 2. `gitleaks stdin` on the redacted text. Any finding → write to `~/.local/share/agent-fabric/quarantine/`, show
    a panel notice, do not commit.
 3. Write the file, append to `log.md`, `git add <paths>`, commit (`digest: <project> <agent> <shortid>`). The repo's
