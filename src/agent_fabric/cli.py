@@ -167,6 +167,7 @@ GO_COMMANDS = {
     "catchup": "a project's open notes, last sessions and wiki page, before work on it",
     "reindex": "build the workspace's search index again from its pages",
     "hook": "run by the agents' hooks, which call kb-go hook (docs/design.md §4.10)",
+    "panel": "serve the live panel of the agents' sessions, as fabric-panel.service does (docs/design.md §4.8)",
 }
 
 

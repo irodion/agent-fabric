@@ -34,10 +34,10 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 </nav>
 {{with .Selected}}<main id="detail">
 <header id="session"><span class="mark {{if .Live}}live{{else}}idle{{end}}"></span><b>{{.Project}}</b><span>{{.Agent}}</span>
-<span class="muted">started {{ago $.Now .Started}}, {{.Turns}} turn ends</span><span class="mono muted">{{.ID}}</span></header>
+<span class="muted">started {{ago $.Now .Started}}, turn ends: {{.Turns}}</span><span class="mono muted">{{.ID}}</span></header>
 <div class="panes"><div class="pane">
 <section id="own"><h3>Open loops</h3>{{range $.Own}}{{template "loop" .}}{{else}}<p class="none">None from this session.</p>{{end}}</section>
-<section id="carried"><h3>Carried over from earlier sessions</h3>{{range $.Carried}}<div class="item"><span class="mark carried"></span>
+<section id="carried"><h3>From other sessions in this project</h3>{{range $.Carried}}<div class="item"><span class="mark carried"></span>
 <div><div><b>L{{.ID}}</b> <span class="rule carried">{{.Rule}}</span></div><code>{{.Detail}}</code><div class="sub">from {{.Agent}}, {{ago $.Now .Opened}}</div></div>
 {{template "dismiss" .}}</div>{{else}}<p class="none">None in this project.</p>{{end}}</section>
 <section id="flags"><h3>Flags</h3>{{range $.Flags}}<div class="item"><span class="mark risk"></span>

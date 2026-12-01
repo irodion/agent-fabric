@@ -80,12 +80,14 @@ fi
 uv export --directory "$root" --frozen --no-dev --no-emit-project --no-hashes --quiet -o "$pins"
 uv tool install --reinstall --quiet --constraints "$pins" "$root"
 mv -f "$bin/.kb-go.new" "$bin/kb-go"
-# A fabricd that's running goes on with the code it started with: restart it on the new, and leave one that isn't,
-# or a unit kb didn't write.
-if command -v systemctl >/dev/null &&
-	head -n 1 "$HOME/.config/systemd/user/fabricd.service" 2>/dev/null | grep -q '^# Written by kb doctor --fix'; then
-	systemctl --user try-restart fabricd.service >/dev/null 2>&1 || true
-fi
+# A fabricd or a panel that's running goes on with the code it started with: restart it on the new, and leave one
+# that isn't, or a unit kb didn't write.
+for unit in fabricd.service fabric-panel.service; do
+	if command -v systemctl >/dev/null &&
+		head -n 1 "$HOME/.config/systemd/user/$unit" 2>/dev/null | grep -q '^# Written by kb doctor --fix'; then
+		systemctl --user try-restart "$unit" >/dev/null 2>&1 || true
+	fi
+done
 if ((${#hooks[@]} == 0)) && [[ -t 0 && -t 1 ]]; then
 	status=0
 	"$kb" setup || status=$?

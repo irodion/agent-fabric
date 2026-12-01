@@ -82,8 +82,9 @@ case "$*" in
       *) echo "unexpected: $*" >&2; exit 2 ;;
     esac
     exit 0 ;;
-  *" fabricd.service")
-    state="$state/fabricd"
+  *" fabricd.service" | *" fabric-panel.service")
+    unit=${*##* }
+    state="$state/${unit%.service}"
     mkdir -p "$state"
     case "$*" in
       "--user show --property=UnitFileState,ActiveState,Result,ExecMainCode,ExecMainStatus,NeedDaemonReload "*)
@@ -98,11 +99,11 @@ case "$*" in
         printf 'Result=%s\nExecMainCode=%s\nExecMainStatus=%s\n' "$result" "$code" "$status"
         [ -e "$state/need-reload" ] && reload=yes || reload=no
         printf 'NeedDaemonReload=%s\n' "$reload" ;;
-      "--user enable fabricd.service" | "--user enable --now fabricd.service")
+      "--user enable $unit" | "--user enable --now $unit")
         [ -e "$state/cannot-enable" ] && { echo 'Access denied' >&2; exit 1; }
         printf enabled > "$state/enabled"
         [ "$3" = --now ] && (cd "$state" && rm -f stopped active result status code) ;;
-      "--user restart fabricd.service") (cd "$state" && rm -f stopped active result status code) ;;
+      "--user restart $unit") (cd "$state" && rm -f stopped active result status code) ;;
       *) echo "unexpected: $*" >&2; exit 2 ;;
     esac
     exit 0 ;;
@@ -117,7 +118,7 @@ case "$*" in
     result=$(cat "$state/result" 2>/dev/null || echo success)
     printf 'ActiveState=inactive\nUnitFileState=static\nResult=%s\n' "$result" ;;
   "--user daemon-reload") [ -e "$state/fabricd/cannot-reload" ] && { echo 'Timeout' >&2; exit 1; }
-    rm -f "$state/fabricd/need-reload" "$state/agentsview-user/need-reload" ;;
+    rm -f "$state/fabricd/need-reload" "$state/fabric-panel/need-reload" "$state/agentsview-user/need-reload" ;;
   daemon-reload) rm -f "$state/agentsview-system/need-reload" ;;  # the system's manager, from the install script
   "--user enable --now "*) [ -e "$state/cannot-enable" ] && { echo 'Access denied' >&2; exit 1; }
     printf enabled > "$state/enabled"; rm -f "$state/stopped" ;;
