@@ -23,7 +23,6 @@ h2, h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 }
 .muted { color: var(--muted) }
 .none { color: var(--muted); font-size: 13px }
 
-#notice { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface) }
 #feed { background: var(--soft); border-bottom: 1px solid var(--line); padding: 10px 16px; display: grid; gap: 8px }
 #feed .strip { display: grid; grid-auto-flow: column; grid-auto-columns: 220px; gap: 8px; overflow-x: auto;
   padding-bottom: 4px; scroll-snap-type: x proximity }

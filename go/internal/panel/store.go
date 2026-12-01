@@ -66,7 +66,6 @@ type Event struct {
 type View struct {
 	Now            time.Time
 	Version        string         // of `state.db` when it was read, for the page's event stream
-	Kept           int            // a loop a dismiss left as it was, as no longer open; 0 for none
 	Counts         map[string]int // each listed session's flags whose loop is open or that open none
 	Feed           []Event        // every project's, newest first
 	Live, Finished []Session
@@ -364,15 +363,10 @@ func loops(db *sql.DB, where string, args ...any) ([]Loop, error) {
 	return found, rows.Err()
 }
 
-// ErrNoLoop is a dismiss of a loop state.db doesn't have; ErrNotOpen, of one no longer open, as a page read before
-// the loop closed would ask for.
-var (
-	ErrNoLoop  = errors.New("no such loop")
-	ErrNotOpen = errors.New("that loop is no longer open")
-)
+// ErrNoLoop is a dismiss of a loop state.db doesn't have.
+var ErrNoLoop = errors.New("no such loop")
 
-// Dismiss marks an open loop dismissed by a person, as `kb loop close` does (docs/design.md §4.8). Only an open one:
-// a claim closed by its passing tests reopens on its next false claim, which a dismissed one never does.
+// Dismiss marks a loop dismissed by a person, whatever its state, as `kb loop close` does (docs/design.md §4.8).
 func (s Store) Dismiss(id int, now time.Time) error {
 	if _, err := os.Stat(s.Path); errors.Is(err, fs.ErrNotExist) {
 		return ErrNoLoop
@@ -382,24 +376,17 @@ func (s Store) Dismiss(id int, now time.Time) error {
 		return err
 	}
 	defer db.Close()
-	done, err := db.Exec(`UPDATE loops SET status = 'dismissed', changed_at = ? WHERE id = ? AND status = 'open'`,
-		isoformat(now), id)
+	done, err := db.Exec(`UPDATE loops SET status = 'dismissed', changed_at = ? WHERE id = ?`, isoformat(now), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return ErrNoLoop
 		}
 		return err
 	}
-	if changed, err := done.RowsAffected(); err != nil || changed == 1 {
-		return err
+	if changed, err := done.RowsAffected(); err != nil || changed != 1 {
+		return errors.Join(ErrNoLoop, err)
 	}
-	var status string
-	if err := db.QueryRow(`SELECT status FROM loops WHERE id = ?`, id).Scan(&status); errors.Is(err, sql.ErrNoRows) {
-		return ErrNoLoop
-	} else if err != nil {
-		return err
-	}
-	return ErrNotOpen
+	return nil
 }
 
 // isoformat writes a time in UTC as Python's isoformat does, which the rest of `state.db` holds.

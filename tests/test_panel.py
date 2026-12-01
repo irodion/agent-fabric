@@ -222,18 +222,16 @@ def test_dismissing_a_loop_again_returns_to_the_page(lab: Lab, panel: Panel) -> 
     done = panel.dismiss(1)
 
     assert done.status_code == 303
-    assert done.headers["Location"] == "/?s=s2&kept=1"
+    assert done.headers["Location"] == "/?s=s2"
     assert loops(lab) == before
-    notice = texts(httpx.get(f"{panel.origin}{done.headers['Location']}").text)["notice"]
-    assert notice.startswith("L1 wasn't dismissed")
 
 
 PYTEST_PASSED = "....\n=========== 4 passed in 0.12s ===========\n"
 
 
-def test_a_claim_closed_by_passing_tests_stays_closed_when_dismissed(lab: Lab, panel: Panel) -> None:
-    """As from a page read before it closed: a closed claim reopens on its session's next false claim, which a
-    dismissed one never would."""
+def test_a_closed_claim_dismissed_from_the_panel_ends_as_kb_loop_close_leaves_it(lab: Lab, panel: Panel) -> None:
+    """As from a page read before it closed: the panel dismisses whatever the loop's state, as `kb loop close` does,
+    so the claim no longer reopens on its session's next false claim (a cost accepted 2026-12-01, §4.8)."""
     a_failing_test_run(lab, "s1", T0)  # claims "All tests pass." after a failing run
     lab.source.say("s1", "user", "fix it then", T0 + 10 * SECOND)  # a prompt after it makes it the turn's claim
     call = shell(PYTEST_PASSED, "completed") | {"input_json": json.dumps({"command": "uv run pytest"})}
@@ -248,8 +246,8 @@ def test_a_claim_closed_by_passing_tests_stays_closed_when_dismissed(lab: Lab, p
     done = panel.dismiss(loop)
 
     assert done.status_code == 303
-    assert done.headers["Location"].endswith(f"&kept={loop}")  # the page says it wasn't dismissed
-    assert [line for line in loops(lab) if "claimed-success" in line] == [claim]
+    dismissed = claim.replace("  closed  ", "  dismissed  ")
+    assert [line for line in loops(lab) if "claimed-success" in line] == [dismissed]
 
 
 @pytest.mark.parametrize("origin", ["http://evil.example", "null", ""])
