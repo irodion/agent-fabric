@@ -10,15 +10,19 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/irodion/agent-fabric/go/internal/paths"
 )
 
-// Exit codes: 2 for a command line or a config kb-go doesn't take, which a restart won't fix; 1 for anything else.
+// Exit codes: 2 for a command line or a config kb-go doesn't take, which a restart won't fix; 1 for anything else,
+// as an address not there yet, which a restart may.
 const (
 	badConfig = 2
 	failed    = 1
@@ -48,7 +52,10 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "kb panel: %v\n", err)
 		return failed
 	}
-	server := &http.Server{Handler: Handler(Store{Path: db}), ReadHeaderTimeout: 10 * time.Second}
+	ending := make(chan struct{})
+	handler := Handler(Store{Path: db}, names(settings, listener.Addr()), ending)
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	server.RegisterOnShutdown(func() { close(ending) }) // the event streams end, or a stop would wait for them
 	fmt.Fprintf(stderr, "kb panel: serving http://%s/\n", listener.Addr())
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
@@ -60,17 +67,21 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 		return failed
 	case <-stop.Done():
 	}
-	ending, done := context.WithTimeout(context.Background(), 5*time.Second)
+	waiting, done := context.WithTimeout(context.Background(), 5*time.Second)
 	defer done()
-	if err := server.Shutdown(ending); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		fmt.Fprintf(os.Stderr, "kb panel: %v\n", err)
+	if err := server.Shutdown(waiting); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		fmt.Fprintf(stderr, "kb panel: %v\n", err)
 	}
 	return 0
 }
 
-// Handler serves the panel's page.
-func Handler(store Store) http.Handler {
+// Handler serves the panel to requests named for one of `hosts`, each a host and port in lower case. Its event
+// streams end once `ending` closes.
+func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		events(w, r, store, ending)
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		view, err := store.View(r.URL.Query().Get("s"), time.Now())
 		if err != nil {
@@ -82,5 +93,42 @@ func Handler(store Store) http.Handler {
 			fmt.Fprintf(os.Stderr, "kb panel: %v\n", err)
 		}
 	})
-	return mux
+	mux.HandleFunc("POST /loops/{id}/dismiss", func(w http.ResponseWriter, r *http.Request) {
+		// A page elsewhere can post a form here: only the panel's own page may, which a browser says in Origin.
+		if r.Header.Get("Origin") != "http://"+r.Host {
+			http.Error(w, "kb panel: a dismiss comes from the panel's own page", http.StatusForbidden)
+			return
+		}
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err == nil {
+			err = store.Dismiss(id, time.Now())
+		}
+		if errors.Is(err, ErrNoLoop) || err != nil && id == 0 {
+			http.Error(w, "kb panel: no such loop", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, "kb panel: can't write state.db: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/?s="+url.QueryEscape(r.PostFormValue("s")), http.StatusSeeOther)
+	})
+	for _, name := range []string{"panel.css", "panel.js"} {
+		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFileFS(w, r, assets, "assets/"+name)
+		})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only its own script and style, so that an agent's text the page shows can never run (§7). Not
+		// frame-ancestors: VS Code's Simple Browser shows a page in a frame.
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; "+
+			"connect-src 'self'; form-action 'self'; base-uri 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if !hosts[strings.ToLower(r.Host)] {
+			http.Error(w, "kb panel: not a name this panel answers to", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }

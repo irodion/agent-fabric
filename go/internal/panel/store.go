@@ -26,6 +26,7 @@ type Loop struct {
 	Detail             string // its latest flag's: a file and line with the line's text, or the command
 	Agent, FromSession string // who raised its first flag
 	Opened             time.Time
+	Shown              string // the session whose page lists it, which a dismiss returns to
 }
 
 // Flag is what a rule that opens no loop found in a session.
@@ -63,7 +64,9 @@ type Event struct {
 
 // View is what one page shows.
 type View struct {
-	Feed           []Event // every project's, newest first
+	Now            time.Time
+	Counts         map[string]int // each listed session's flags whose loop is open or that open none
+	Feed           []Event        // every project's, newest first
 	Live, Finished []Session
 	Selected       *Session
 	Own, Carried   []Loop // the selected session's open loops, and its project's from other sessions
@@ -81,7 +84,7 @@ var uri = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace
 // View reads the page's view, with `selected` the session it shows, else the latest live one. With no `state.db`
 // yet, as before fabricd's first run, or without a table an older fabricd hasn't made, that part is empty.
 func (s Store) View(selected string, now time.Time) (View, error) {
-	var view View
+	view := View{Now: now, Counts: map[string]int{}}
 	if _, err := os.Stat(s.Path); errors.Is(err, fs.ErrNotExist) {
 		return view, nil
 	}
@@ -99,6 +102,11 @@ func (s Store) View(selected string, now time.Time) (View, error) {
 	}
 	if view.Feed, err = feed(db, has); err != nil {
 		return view, err
+	}
+	if has["flags"] && has["loops"] {
+		if err := counts(db, view.Counts); err != nil {
+			return view, err
+		}
 	}
 	if view.Selected, err = pick(db, view, selected); err != nil || view.Selected == nil {
 		return view, err
@@ -127,8 +135,33 @@ func (s Store) View(selected string, now time.Time) (View, error) {
 	if err != nil {
 		return view, err
 	}
+	for _, list := range [][]Loop{view.Own, view.Carried} {
+		for i := range list {
+			list[i].Shown = view.Selected.ID
+		}
+	}
 	view.Flags, err = flags(db, view.Selected.ID)
 	return view, err
+}
+
+// counts are each session's flags still worth a look: those whose loop is open, and those of rules that open none.
+func counts(db *sql.DB, into map[string]int) error {
+	rows, err := db.Query(`SELECT f.session_id, COUNT(*) FROM flags f LEFT JOIN loops l ON l.workspace = f.workspace
+		AND l.project = f.project AND l.rule = f.rule AND l.subject = f.subject
+		WHERE l.id IS NULL OR l.status = 'open' GROUP BY f.session_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var session string
+		var count int
+		if err := rows.Scan(&session, &count); err != nil {
+			return err
+		}
+		into[session] = count
+	}
+	return rows.Err()
 }
 
 // feedSize is how many events the feed shows.
@@ -326,6 +359,41 @@ func loops(db *sql.DB, where string, args ...any) ([]Loop, error) {
 		found = append(found, loop)
 	}
 	return found, rows.Err()
+}
+
+// ErrNoLoop is a dismiss of a loop state.db doesn't have.
+var ErrNoLoop = errors.New("no such loop")
+
+// Dismiss marks a loop dismissed by a person, as `kb loop close` does (docs/design.md §4.8).
+func (s Store) Dismiss(id int, now time.Time) error {
+	if _, err := os.Stat(s.Path); errors.Is(err, fs.ErrNotExist) {
+		return ErrNoLoop
+	}
+	db, err := sql.Open("sqlite", "file:"+uri(s.Path)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	done, err := db.Exec(`UPDATE loops SET status = 'dismissed', changed_at = ? WHERE id = ?`, isoformat(now), id)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return ErrNoLoop
+		}
+		return err
+	}
+	if changed, err := done.RowsAffected(); err != nil || changed != 1 {
+		return errors.Join(ErrNoLoop, err)
+	}
+	return nil
+}
+
+// isoformat writes a time in UTC as Python's isoformat does, which the rest of `state.db` holds.
+func isoformat(at time.Time) string {
+	at = at.UTC()
+	if at.Nanosecond()/1000 == 0 {
+		return at.Format("2006-01-02T15:04:05+00:00")
+	}
+	return at.Format("2006-01-02T15:04:05.000000+00:00")
 }
 
 // stamp reads a time as Python's isoformat writes it.
