@@ -14,7 +14,8 @@ const Poll = 500 * time.Millisecond
 const keepAlive = 15 * time.Second
 
 // events streams Server-Sent Events: `ready` at the start, then `change` whenever `state.db` changes, which the page
-// answers by reading itself again. It ends with the request, or once `ending` closes.
+// answers by reading itself again. `since` is the version the page was read at: a change made after it, before the
+// stream began, is sent at once. It ends with the request, or once `ending` closes.
 func events(w http.ResponseWriter, r *http.Request, store Store, ending <-chan struct{}) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -25,6 +26,9 @@ func events(w http.ResponseWriter, r *http.Request, store Store, ending <-chan s
 	w.Header().Set("Cache-Control", "no-store")
 	seen := store.version()
 	fmt.Fprint(w, "event: ready\ndata:\n\n")
+	if since := r.URL.Query().Get("since"); since != "" && since != seen.String() {
+		fmt.Fprint(w, "event: change\ndata:\n\n")
+	}
 	flusher.Flush()
 	tick, quiet := time.NewTicker(Poll), time.NewTicker(keepAlive)
 	defer tick.Stop()
@@ -51,8 +55,15 @@ func events(w http.ResponseWriter, r *http.Request, store Store, ending <-chan s
 
 // version changes whenever `state.db` does: a commit grows or rewrites its write-ahead log, a checkpoint the file
 // itself. Without either file yet, it's the zero version.
-func (s Store) version() [2]fileVersion {
-	return [2]fileVersion{versionOf(s.Path), versionOf(s.Path + "-wal")}
+func (s Store) version() dbVersion {
+	return dbVersion{versionOf(s.Path), versionOf(s.Path + "-wal")}
+}
+
+type dbVersion [2]fileVersion
+
+// String is the version as the page carries it.
+func (v dbVersion) String() string {
+	return fmt.Sprintf("%d.%d.%d.%d", v[0].size, v[0].modified.UnixNano(), v[1].size, v[1].modified.UnixNano())
 }
 
 type fileVersion struct {

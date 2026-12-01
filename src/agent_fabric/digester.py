@@ -93,6 +93,7 @@ class Digester:
         now = now.astimezone(UTC)
         while changes := self._tracker.changes(self._place(), limit=BATCH):
             self._follow(changes, now)
+        self._prune(now)
         found = []
         for row in self._due(now):
             try:
@@ -301,8 +302,7 @@ class Digester:
         """The draft digest at the turn end at `ended`, for the panel (§4.3): only while the session is active, so a
         backlog read on fabricd's first start doesn't render one beside each digest, and not for a headless run, which
         the panel doesn't list. Local only, so redacted as a local one is, each line whole before it's cut, as a cut
-        can hide what makes a secret recognisable. Drafts of turns that ended over a day ago go, as the panel lists
-        only the sessions of the last day."""
+        can hide what makes a secret recognisable."""
         session, row = self._tracker.session(session_id), self._row(session_id)
         feed = self._feeds.get(session.feed) if session else None
         if session is None or row is None or feed is None or session.state != "active" or session.headless:
@@ -321,7 +321,16 @@ class Digester:
                     redact(text),
                 ),
             )
-            self._db.execute("DELETE FROM drafts WHERE at < ?", ((ended - DRAFTS_KEPT).isoformat(),))
+
+    def _prune(self, now: datetime) -> None:
+        """The drafts of sessions with no change for a day go, as the panel lists only the last day's sessions."""
+        cutoff = (now - DRAFTS_KEPT).isoformat()
+        with self._db:
+            self._db.execute(
+                "DELETE FROM drafts WHERE at < ? AND NOT EXISTS "
+                "(SELECT 1 FROM changes c WHERE c.session_id = drafts.session_id AND c.at >= ?)",
+                (cutoff, cutoff),
+            )
 
     def _failed(self, row: sqlite3.Row, now: datetime, error: Exception) -> None:
         reason = f"{type(error).__name__}: {error}"

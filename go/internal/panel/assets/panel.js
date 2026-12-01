@@ -51,8 +51,9 @@
       }
     }
   };
-  const events = new EventSource("/events");
+  // The stream compares state.db with the version this page was read at, so a change made since, before it
+  // connected or while the panel restarted, still comes as a `change`.
+  const version = document.getElementById("panel").dataset.version;
+  const events = new EventSource(`/events?since=${encodeURIComponent(version)}`);
   events.addEventListener("change", refresh);
-  // On connecting, and on connecting again after the panel restarted: what changed meanwhile wasn't sent.
-  events.addEventListener("ready", refresh);
 })();

@@ -65,6 +65,7 @@ type Event struct {
 // View is what one page shows.
 type View struct {
 	Now            time.Time
+	Version        string         // of `state.db` when it was read, for the page's event stream
 	Counts         map[string]int // each listed session's flags whose loop is open or that open none
 	Feed           []Event        // every project's, newest first
 	Live, Finished []Session
