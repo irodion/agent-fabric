@@ -86,6 +86,9 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		version := store.version() // before the read: a change during it is then a change since
 		view, err := store.View(r.URL.Query().Get("s"), time.Now())
 		view.Version = version.String()
+		if kept, err := strconv.Atoi(r.URL.Query().Get("kept")); err == nil {
+			view.Kept = kept
+		}
 		if err != nil {
 			http.Error(w, "kb panel: can't read state.db: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -107,16 +110,18 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		} else {
 			err = store.Dismiss(id, time.Now())
 		}
+		back := "/?s=" + url.QueryEscape(r.PostFormValue("s"))
 		switch {
 		case errors.Is(err, ErrNoLoop):
 			http.Error(w, "kb panel: no such loop", http.StatusNotFound)
 			return
-		case errors.Is(err, ErrNotOpen): // a second click, or a page read before it closed: back to the page as it is
+		case errors.Is(err, ErrNotOpen): // a second click, or a page read before it closed: the page says so
+			back += "&kept=" + strconv.Itoa(id)
 		case err != nil:
 			http.Error(w, "kb panel: can't write state.db: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		http.Redirect(w, r, "/?s="+url.QueryEscape(r.PostFormValue("s")), http.StatusSeeOther)
+		http.Redirect(w, r, back, http.StatusSeeOther)
 	})
 	for _, name := range []string{"panel.css", "panel.js"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
