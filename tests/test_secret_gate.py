@@ -3,6 +3,7 @@ this file trips no scanner, and none of them works anywhere."""
 
 import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -179,3 +180,29 @@ def test_redaction_leaves_a_path_that_only_contains_a_home_folder_alone(ordinary
 )
 def test_redaction_takes_the_user_name_out_wherever_an_absolute_home_path_starts(text: str, expected: str) -> None:
     assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("x-" + JWT, "x-[redacted]"),
+        ("x-db-password=" + ALNUM, "x-db-password=[redacted]"),
+        ("run--api-key " + ALNUM, "run--api-key [redacted]"),
+    ],
+    ids=["a-jwt", "a-named-value", "a-flag"],
+)
+def test_a_secret_inside_a_longer_run_keeps_the_run_before_it(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["a-" * 5_000, "--a" * 3_000, "token-" * 400, ("eyJ" + "a" * 8 + "-") * 16_000],
+    ids=["dashed-words", "dashed-flags", "secret-words", "jwt-starts"],
+)
+def test_a_long_unbroken_line_is_redacted_in_linear_time(line: str) -> None:
+    """A pattern that started at each boundary inside a run read the run again from each: seconds here, a minute on a
+    200 KB line, at each digest the writer redacts whole (§4.5)."""
+    started = time.perf_counter()
+    redact(line)
+    assert time.perf_counter() - started < 1

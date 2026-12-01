@@ -10,7 +10,11 @@ from pathlib import Path
 
 REDACTED = "[redacted]"
 SECRET_WORD = r"(?:secret|token|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)"
-SECRET_NAME = rf"[A-Za-z0-9_-]*{SECRET_WORD}[A-Za-z0-9_-]*"
+# The characters of a name or a token. The three patterns below that read a run of them start only where the run
+# starts and read it once, possessively, so a long unbroken line takes linear time; starting at each boundary inside
+# the run, as `\b` alone did, took a minute on a 200 KB line. A match `\b` started inside a run keeps the run's first
+# part in its replacement, so the same text is redacted.
+RUN = "A-Za-z0-9_-"
 VALUE = r"""(?:"[^"\n]*"?|'[^'\n]*'?|\S+)"""  # a quoted value whole, even with no closing quote
 
 
@@ -28,10 +32,24 @@ PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ..
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
     (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), REDACTED),
-    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"), REDACTED),
+    # from the run's first `eyJ` at a word's start: a later one in the run fails where it does
+    (
+        re.compile(rf"(?<![{RUN}])((?:(?!\beyJ)[{RUN}])*+)\beyJ[{RUN}]{{8,}}+\.[{RUN}]{{8,}}+\.[{RUN}]++"),
+        rf"\1{REDACTED}",
+    ),
     (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"), f"Bearer {REDACTED}"),
-    (re.compile(rf"\b({SECRET_NAME})([\"']?\s*[=:]\s*){VALUE}", re.IGNORECASE), rf"\1\2{REDACTED}"),
-    (re.compile(rf"(--{SECRET_NAME}\s+)(?!-){VALUE}", re.IGNORECASE), rf"\1{REDACTED}"),
+    # a name with a secret word after the run's first word boundary
+    (
+        re.compile(
+            rf"(?<![{RUN}])((?:\B[{RUN}])*+(?=[{RUN}]*?{SECRET_WORD})[{RUN}]*+)([\"']?\s*[=:]\s*){VALUE}", re.I
+        ),
+        rf"\1\2{REDACTED}",
+    ),
+    # a flag: a secret word after the run's first `--`
+    (
+        re.compile(rf"(?<![{RUN}])((?:(?!--)[{RUN}])*+--(?=[{RUN}]*?{SECRET_WORD})[{RUN}]*+\s+)(?!-){VALUE}", re.I),
+        rf"\1{REDACTED}",
+    ),
     (re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), REDACTED),
     (re.compile(r"(?:(?<=file://)|(?<![\w./~-]))/(?:home|Users)/[^/\s\"')\]]+"), "~"),
 )
