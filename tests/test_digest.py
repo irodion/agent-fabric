@@ -106,6 +106,31 @@ def test_a_pasted_block_is_cut_to_its_ends_and_typed_text_stays() -> None:
     assert "log line 10\n" not in text
 
 
+PAYLOAD = "MIIEowIBAAKCAQEA7bq9V0sH0d3xQ8kT2rZ\nk4mF9yP1wN6uL3cB8eR5tY0aQ2vX7jHzKs"
+KEY = f"-----BEGIN RSA PRIVATE KEY-----\n{PAYLOAD}\n-----END RSA PRIVATE KEY-----"
+
+
+def test_a_key_in_a_pasted_block_is_redacted_whole_before_the_block_is_cut() -> None:
+    """Cut first, its BEGIN line would go and its payload stay, which no pattern then knows (CodeRabbit, PR #70)."""
+    lines = [f"log line {i}" for i in range(39)] + KEY.split("\n") + [f"log line {i}" for i in range(43, 50)]
+
+    text = digest([message(4, "user", "\n".join(lines))])
+
+    for line in PAYLOAD.split("\n"):
+        assert line not in text
+
+
+def test_a_key_in_a_failed_commands_output_is_redacted_whole_before_its_tail_is_kept() -> None:
+    # 32 lines: the 30 kept start at the payload's first line, the BEGIN line just before them
+    output = "Exit code 1\n" + KEY + "\n" + "\n".join(f"trace {i}" for i in range(26)) + "\nError: boom"
+
+    text = digest([bash(4, "cat id_rsa && false", output)])
+
+    assert "trace 25" in section(text, "Errors")
+    for line in PAYLOAD.split("\n"):
+        assert line not in text
+
+
 def test_a_fenced_block_with_blank_lines_is_one_pasted_block() -> None:
     code = "```\n" + "\n\n".join(f"x{i}" for i in range(30)) + "\n```"
     text = section(digest([message(0, "user", code)]), "Prompts")
