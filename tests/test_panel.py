@@ -397,6 +397,25 @@ def test_a_change_since_the_page_was_read_comes_when_its_stream_connects(lab: La
             next_event(lines)
 
 
+def test_the_panels_own_first_read_sends_no_change(lab: Lab, panel: Panel) -> None:
+    """With no writer holding state.db, its write-ahead log is gone, and the panel's read makes an empty one."""
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.digester.close()
+    lab.tracker._db.close()  # fabricd stopped: the last connection removes the log
+    wal = Path(lab.env["HOME"]) / ".local" / "share" / "agent-fabric" / "state.db-wal"
+    assert not wal.exists()
+    read = re.search(r'data-version="([^"]+)"', panel.html())
+    assert read is not None
+    assert wal.exists()
+
+    with httpx.stream("GET", f"{panel.origin}/events", params={"since": read[1]}, timeout=2) as stream:
+        lines = stream.iter_lines()
+        assert next_event(lines) == "event: ready"
+        with pytest.raises(httpx.ReadTimeout):
+            next_event(lines)
+
+
 def test_a_step_that_changes_nothing_sends_no_change(lab: Lab, panel: Panel) -> None:
     """Else every open page would read itself again at each of fabricd's steps."""
     turn(lab.source, "s1", T0)
@@ -480,6 +499,9 @@ def test_a_turn_end_leaves_a_redacted_draft_with_its_goal_and_last_test_run(lab:
     assert "Final message > All tests pass." in page["draft"]
     assert "[redacted]" in page["draft"]
     assert TOKEN not in panel.html("s1")
+    # and its turn end's card in the feed carries the same summary
+    assert "Turn end Add retries to the client" in page["feed"]
+    assert "#1 pytest: failed (3 passed, 1 failed, 0 skipped)" in page["feed"]
 
 
 def test_a_secret_across_the_goals_cut_is_redacted_whole(lab: Lab, panel: Panel) -> None:
