@@ -18,6 +18,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/irodion/agent-fabric/go/internal/pages"
+	"github.com/irodion/agent-fabric/go/internal/paths"
 )
 
 // version is the index's schema: an index of another version is built again, as it can always be. 2 added the
@@ -285,7 +286,7 @@ func current(file string, folders []string) (*sql.DB, error) {
 // SQLITE_BUSY at once.
 func open(file string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite",
-		"file:"+uri(file)+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(DELETE)")
+		paths.SQLiteFile(file)+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(DELETE)")
 	if err != nil {
 		return nil, err
 	}
@@ -300,9 +301,6 @@ func open(file string) (*sql.DB, error) {
 	return db, nil
 }
 
-// uri is `file` as an SQLite URI's path, so that a ?, # or % in a folder's name is no query, fragment or escape.
-var uri = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace
-
 // openReadOnly opens an index that can't be written, as it stands: in journal_mode=DELETE, a reader makes no file
 // beside it (docs/design.md §4.1).
 func openReadOnly(file string) (*sql.DB, error) {
@@ -310,7 +308,7 @@ func openReadOnly(file string) (*sql.DB, error) {
 	if _, err := os.Stat(file); err != nil {
 		return nil, fmt.Errorf("no search index at %s, and none can be made here: %s", file, fix)
 	}
-	db, err := sql.Open("sqlite", "file:"+uri(file)+"?mode=ro&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", paths.SQLiteFile(file)+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}

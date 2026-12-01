@@ -50,6 +50,7 @@ class Service:
     unit: Callable[[Mapping[str, str]], str]  # the unit as kb would write it now
     settings: Callable[[Config], object]  # reads its settings: ValueError where it would stop on them, exiting 2
     running: str  # its row's detail while it runs
+    by_hand: Callable[[Mapping[str, str]], str]  # how to run it in a terminal, where there's no systemd
     tools: tuple[str, ...] = ()  # what it runs, which the unit's PATH has to find
     lost: str = ""  # what goes wrong once its PATH no longer finds one of them
     locked: bool = False  # whether it exits 3 while another holds its data folder
@@ -118,17 +119,26 @@ FABRICD = Service(
     unit,
     fabricd_settings,
     RUNNING,
+    lambda env: "fabricd",
     TOOLS,
     "no digest can be written",
     locked=True,
 )
 PANEL = Service(
-    "fabric-panel.service", "panel", "the panel", installed_kb_go, panel_unit, panel_settings, PANEL_RUNNING
+    "fabric-panel.service",
+    "panel",
+    "the panel",
+    installed_kb_go,
+    panel_unit,
+    panel_settings,
+    PANEL_RUNNING,
+    lambda env: f"{tilde(installed_kb_go(env), env)} panel",
 )
+SERVICES = (FABRICD, PANEL)
 
 
 def check(
-    env: Mapping[str, str], config: Config | Exception, *, wanted: bool, fix: bool, service: Service = FABRICD
+    service: Service, env: Mapping[str, str], config: Config | Exception, *, wanted: bool, fix: bool
 ) -> list[Row]:
     """The service's row: none where no project is allowed and kb never installed it. `wanted`: some workspace allows
     a project. `config`: kb's config, or why it couldn't be read, which the service would stop on too."""
@@ -145,7 +155,7 @@ def check(
     command = shutil.which("systemctl", path=env.get("PATH", ""))
     if command is None:
         detail = f"no systemd here, so {service.what} runs only when you start it"
-        step = f"Run {_started_by_hand(service, env)} in a terminal of its own"
+        step = f"Run {service.by_hand(env)} in a terminal of its own"
         return [Row("ok", service.check, shown, detail, step=step)]
     if not wanted:  # checked, never written
         return [_state(service, command, env, fix=False, wanted=False)]
@@ -154,10 +164,6 @@ def check(
 
 def _unit_path(service: Service, env: Mapping[str, str]) -> Path:
     return units_dir(env) / service.name
-
-
-def _started_by_hand(service: Service, env: Mapping[str, str]) -> str:
-    return "fabricd" if service is FABRICD else f"{tilde(service.program(env), env)} panel"
 
 
 def _unreadable(service: Service, e: Exception, env: Mapping[str, str], path: Path) -> Row:

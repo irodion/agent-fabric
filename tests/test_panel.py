@@ -2,7 +2,6 @@
 (docs/design.md §4.8). The page is layout C1: the feed across the top, the sessions down the left, the chosen
 session's loops, flags and draft beside them."""
 
-import io
 import json
 import os
 import re
@@ -18,10 +17,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_digester import LATER, Lab, a_repo, an_env, git
+from test_digester import LATER, SKIPPED_TEST, Lab, a_repo, an_env, git
+from test_digester import loops as listed_loops
 from test_tracker import SECOND, T0, shell, turn
-
-from agent_fabric import cli
 
 LISTEN = '[panel]\nlisten = "127.0.0.1:0"\n'
 
@@ -130,9 +128,6 @@ def test_a_live_session_is_listed_and_a_headless_run_is_not(lab: Lab, panel: Pan
     assert "h1" not in page["live"]
 
 
-SKIPPED_TEST = 'import pytest\n\n\n@pytest.mark.skip(reason="flaky")\ndef test_retry():\n    assert True\n'
-
-
 def other_repo(lab: Lab, name: str) -> Path:
     folder = lab.repo.parent / name
     folder.mkdir()
@@ -196,9 +191,7 @@ def test_the_feed_shows_every_projects_flags_and_turn_ends_newest_first(lab: Lab
 
 def loops(lab: Lab) -> list[str]:
     """`kb loops --all` in the project, as a person reads them."""
-    result = cli.run(["loops", "--all"], env=lab.env, cwd=lab.repo, stdin=io.StringIO(), now=LATER)
-    assert result.exit_code == 0, result.stderr
-    return [line for line in result.stdout.splitlines() if line.startswith("L")]
+    return listed_loops(lab, "--all")
 
 
 def test_dismissing_a_loop_closes_it_and_takes_it_off_the_page(lab: Lab, panel: Panel) -> None:

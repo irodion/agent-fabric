@@ -40,6 +40,12 @@ func InboxDir(env Env) (string, error) {
 	return Join(data, "agent-fabric", "inbox"), err
 }
 
+// SQLiteFile is a file as an SQLite URI, `file:` and its path, so that a ?, # or % in a folder's name is no query,
+// fragment or escape: the caller adds its query.
+func SQLiteFile(path string) string {
+	return "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
+}
+
 // StateDB is fabricd's state: the tracker's sessions and changes, the loops and flags, the drafts (docs/design.md §5).
 func StateDB(env Env) (string, error) {
 	data, err := dataHome(env)

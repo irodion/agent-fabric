@@ -9,6 +9,9 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
+
+	"github.com/irodion/agent-fabric/go/internal/paths"
+	"github.com/irodion/agent-fabric/go/internal/pyjson"
 )
 
 // Session is one of the tracker's, as the panel lists it.
@@ -21,12 +24,11 @@ type Session struct {
 
 // Loop is an open loop (docs/design.md §4.8), with where it was first seen and its latest evidence.
 type Loop struct {
-	ID                 int
-	Rule, Subject      string
-	Detail             string // its latest flag's: a file and line with the line's text, or the command
-	Agent, FromSession string // who raised its first flag
-	Opened             time.Time
-	Shown              string // the session whose page lists it, which a dismiss returns to
+	ID     int
+	Rule   string
+	Detail string // its latest flag's: a file and line with the line's text, or the command
+	Agent  string // who raised its first flag
+	Opened time.Time
 }
 
 // Flag is what a rule that opens no loop found in a session.
@@ -80,8 +82,6 @@ type Store struct {
 	Path string
 }
 
-var uri = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace
-
 // View reads the page's view, with `selected` the session it shows, else the latest live one. With no `state.db`
 // yet, as before fabricd's first run, or without a table an older fabricd hasn't made, that part is empty.
 func (s Store) View(selected string, now time.Time) (View, error) {
@@ -89,7 +89,7 @@ func (s Store) View(selected string, now time.Time) (View, error) {
 	if _, err := os.Stat(s.Path); errors.Is(err, fs.ErrNotExist) {
 		return view, nil
 	}
-	db, err := sql.Open("sqlite", "file:"+uri(s.Path)+"?mode=ro&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", paths.SQLiteFile(s.Path)+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return view, err
 	}
@@ -135,11 +135,6 @@ func (s Store) View(selected string, now time.Time) (View, error) {
 		workspace, view.Selected.Project, view.Selected.ID)
 	if err != nil {
 		return view, err
-	}
-	for _, list := range [][]Loop{view.Own, view.Carried} {
-		for i := range list {
-			list[i].Shown = view.Selected.ID
-		}
 	}
 	view.Flags, err = flags(db, view.Selected.ID)
 	return view, err
@@ -251,14 +246,20 @@ func tables(db *sql.DB) (map[string]bool, error) {
 const sessionRows = `SELECT s.id, s.agent, s.project, s.state, MIN(c.at), MAX(c.at), SUM(c.kind = 'turn_end')
 	FROM sessions s JOIN changes c ON c.session_id = s.id`
 
+// listed is how long the list keeps a finished session after its last change.
+const listed = 24 * time.Hour
+
 // sessions lists the live sessions and those finished in the last day, newest first. Headless runs are left out:
-// their digests stay local (§4.3), and scripts make them in bulk.
+// their digests stay local (§4.3), and scripts make them in bulk. Only the sessions with a change in the last day,
+// found through `changes`' index by kind and time, and the live ones are added up, rather than all of history.
 func sessions(db *sql.DB, view *View, now time.Time) error {
-	found, err := scanSessions(db.Query(sessionRows + ` WHERE s.headless = 0 GROUP BY s.id ORDER BY MAX(c.at) DESC`))
+	found, err := scanSessions(db.Query(sessionRows+` WHERE s.headless = 0 AND (s.state = 'active' OR s.id IN
+		(SELECT session_id FROM changes WHERE kind IN ('started', 'turn_end', 'finalized', 'reopened') AND at >= ?))
+		GROUP BY s.id ORDER BY MAX(c.at) DESC`, pyjson.Isoformat(now.Add(-listed))))
 	for _, session := range found {
 		if session.Live {
 			view.Live = append(view.Live, session)
-		} else if now.Sub(session.Last) < 24*time.Hour {
+		} else if now.Sub(session.Last) < listed {
 			view.Finished = append(view.Finished, session)
 		}
 	}
@@ -339,10 +340,9 @@ const evidence = `FROM flags f WHERE f.workspace = l.workspace AND f.project = l
 	AND f.subject = l.subject`
 
 func loops(db *sql.DB, where string, args ...any) ([]Loop, error) {
-	rows, err := db.Query(`SELECT l.id, l.rule, l.subject,
+	rows, err := db.Query(`SELECT l.id, l.rule,
 		COALESCE((SELECT f.detail `+evidence+` ORDER BY f.at DESC, f.id DESC LIMIT 1), ''),
 		COALESCE((SELECT f.agent `+evidence+` ORDER BY f.at, f.id LIMIT 1), ''),
-		COALESCE((SELECT f.session_id `+evidence+` ORDER BY f.at, f.id LIMIT 1), ''),
 		COALESCE((SELECT f.at `+evidence+` ORDER BY f.at, f.id LIMIT 1), l.changed_at)
 		FROM loops l WHERE l.status = 'open' AND `+where+` ORDER BY l.id`, args...)
 	if err != nil {
@@ -353,8 +353,7 @@ func loops(db *sql.DB, where string, args ...any) ([]Loop, error) {
 	for rows.Next() {
 		var loop Loop
 		var opened string
-		if err := rows.Scan(&loop.ID, &loop.Rule, &loop.Subject, &loop.Detail, &loop.Agent, &loop.FromSession,
-			&opened); err != nil {
+		if err := rows.Scan(&loop.ID, &loop.Rule, &loop.Detail, &loop.Agent, &opened); err != nil {
 			return nil, err
 		}
 		loop.Opened = stamp(opened)
@@ -371,31 +370,23 @@ func (s Store) Dismiss(id int, now time.Time) error {
 	if _, err := os.Stat(s.Path); errors.Is(err, fs.ErrNotExist) {
 		return ErrNoLoop
 	}
-	db, err := sql.Open("sqlite", "file:"+uri(s.Path)+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", paths.SQLiteFile(s.Path)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	done, err := db.Exec(`UPDATE loops SET status = 'dismissed', changed_at = ? WHERE id = ?`, isoformat(now), id)
+	done, err := db.Exec(`UPDATE loops SET status = 'dismissed', changed_at = ? WHERE id = ?`,
+		pyjson.Isoformat(now), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return ErrNoLoop
 		}
 		return err
 	}
-	if changed, err := done.RowsAffected(); err != nil || changed != 1 {
-		return errors.Join(ErrNoLoop, err)
+	if changed, _ := done.RowsAffected(); changed != 1 { // modernc's never fails: it returns the count Exec kept
+		return ErrNoLoop
 	}
 	return nil
-}
-
-// isoformat writes a time in UTC as Python's isoformat does, which the rest of `state.db` holds.
-func isoformat(at time.Time) string {
-	at = at.UTC()
-	if at.Nanosecond()/1000 == 0 {
-		return at.Format("2006-01-02T15:04:05+00:00")
-	}
-	return at.Format("2006-01-02T15:04:05.000000+00:00")
 }
 
 // stamp reads a time as Python's isoformat writes it.

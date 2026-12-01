@@ -3,7 +3,6 @@ package hook
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"math"
 	"os"
@@ -196,21 +195,11 @@ func parseTime(value any) (*time.Time, bool) {
 	return &at, true
 }
 
-// isoformat writes a time as Python's datetime.isoformat does for one in UTC.
-func isoformat(at time.Time) string {
-	at = at.UTC()
-	text := at.Format("2006-01-02T15:04:05")
-	if micro := at.Nanosecond() / 1000; micro != 0 {
-		text += fmt.Sprintf(".%06d", micro)
-	}
-	return text + "+00:00"
-}
-
 func optional(at *time.Time) any {
 	if at == nil {
 		return nil
 	}
-	return isoformat(*at)
+	return pyjson.Isoformat(*at)
 }
 
 func text(s *string) any {
@@ -223,7 +212,7 @@ func text(s *string) any {
 // record writes the marker whole, or not at all, and sets its time to now.
 func record(marker string, s session, now time.Time) error {
 	fields := pyjson.Object{
-		{Key: "started", Value: isoformat(s.started)},
+		{Key: "started", Value: pyjson.Isoformat(s.started)},
 		// for a kb from before `asked_at`, still run by another agent's hooks
 		{Key: "asked", Value: s.askedAt != nil},
 		{Key: "asked_at", Value: optional(s.askedAt)},

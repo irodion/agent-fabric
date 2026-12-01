@@ -394,6 +394,7 @@ def doctor(
         for workspace in workspaces
     ]
     timers, running = timer.check(env, spaces.registered, ingest_units, fix=fix, known=spaces.known)
+    wanted = any(unit.allowed for unit in ingest_units)
     rows += [
         *(
             _ingest_tools(env, spaces.config, spaces.registered, [w for w in workspaces if w not in running])
@@ -401,14 +402,11 @@ def doctor(
             else []
         ),
         *timers,
-        *agentsview_unit.check(env, spaces.config, wanted=any(unit.allowed for unit in ingest_units), fix=fix),
-        *fabricd_unit.check(env, spaces.config, wanted=any(unit.allowed for unit in ingest_units), fix=fix),
-        *fabricd_unit.check(
-            env,
-            spaces.config,
-            wanted=any(unit.allowed for unit in ingest_units),
-            fix=fix,
-            service=fabricd_unit.PANEL,
+        *agentsview_unit.check(env, spaces.config, wanted=wanted, fix=fix),
+        *(
+            row
+            for service in fabricd_unit.SERVICES
+            for row in fabricd_unit.check(service, env, spaces.config, wanted=wanted, fix=fix)
         ),
     ]
     rows += [row for workspace in workspaces for row in _wiki(env, now, workspace)]

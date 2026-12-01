@@ -2,14 +2,11 @@
 doctor` checks (docs/design.md §4.8, §5). It shares fabricd's unit code, whose states test_fabricd_unit.py covers."""
 
 from pathlib import Path
-from typing import Any
 
 import pytest
-import toon_format
 from conftest import Kb, Lab, a_stub
-from test_fabricd_unit import installed_fabricd
+from test_fabricd_unit import UNITS, doctor, installed_fabricd
 
-UNITS = Path(".config") / "systemd" / "user"
 RUNNING = "running: it serves the live panel"
 FIRST = ["--user daemon-reload", "--user enable --now fabric-panel.service"]
 
@@ -23,12 +20,6 @@ def installed_kb_go(kb: Kb, bin_dir: Path | None = None) -> Path:
 def installed(lab: Lab) -> None:
     installed_fabricd(lab.kb)
     installed_kb_go(lab.kb)
-
-
-def doctor(kb: Kb, *argv: str) -> dict[str, Any]:
-    decoded = toon_format.decode(kb("doctor", *argv).stdout)
-    assert isinstance(decoded, dict)
-    return decoded
 
 
 def rows(kb: Kb, *argv: str) -> list[tuple[str, str]]:
