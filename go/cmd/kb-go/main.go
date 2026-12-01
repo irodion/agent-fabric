@@ -13,6 +13,7 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/cli"
 	"github.com/irodion/agent-fabric/go/internal/hook"
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
+	"github.com/irodion/agent-fabric/go/internal/panel"
 	"github.com/irodion/agent-fabric/go/internal/paths"
 )
 
@@ -20,14 +21,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
 		// Before anything that can fail: an agent's hook prints its answer or nothing, and exits 0.
 		cwd, _ := syscall.Getwd()
-		env := paths.Env{}
-		for _, pair := range os.Environ() {
-			if key, value, ok := strings.Cut(pair, "="); ok {
-				env[key] = value
-			}
-		}
-		fmt.Print(hook.Main(os.Args[2:], hook.Context{Env: env, Cwd: cwd, Stdin: os.Stdin, Now: time.Now()}))
+		fmt.Print(hook.Main(os.Args[2:], hook.Context{Env: environment(), Cwd: cwd, Stdin: os.Stdin, Now: time.Now()}))
 		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "panel" {
+		os.Exit(panel.Main(os.Args[2:], environment(), os.Stderr))
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -48,4 +46,15 @@ func main() {
 		}
 	}
 	os.Exit(cli.Run(os.Args[1:], kbmcp.Context{KB: kb, Cwd: cwd}, os.Stdout, os.Stderr))
+}
+
+// environment is the process's environment, as the commands that take one read it.
+func environment() paths.Env {
+	env := paths.Env{}
+	for _, pair := range os.Environ() {
+		if key, value, ok := strings.Cut(pair, "="); ok {
+			env[key] = value
+		}
+	}
+	return env
 }

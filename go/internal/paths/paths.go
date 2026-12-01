@@ -40,6 +40,12 @@ func InboxDir(env Env) (string, error) {
 	return Join(data, "agent-fabric", "inbox"), err
 }
 
+// StateDB is fabricd's state: the tracker's sessions and changes, the loops and flags, the drafts (docs/design.md §5).
+func StateDB(env Env) (string, error) {
+	data, err := dataHome(env)
+	return Join(data, "agent-fabric", "state.db"), err
+}
+
 // HooksDir holds the hooks' markers, one per agent session (docs/design.md §4.10).
 func HooksDir(env Env) (string, error) {
 	data, err := dataHome(env)

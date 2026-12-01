@@ -25,10 +25,10 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from agent_fabric import digest, normalize, rules, snapshot, writer
-from agent_fabric.capture import CaptureError
+from agent_fabric.capture import CaptureError, Message, SessionMeta
 from agent_fabric.config import read_config
 from agent_fabric.loops import Flag, Loops, Seen
-from agent_fabric.secretgate import GateUnavailable, findings
+from agent_fabric.secretgate import GateUnavailable, findings, redact
 from agent_fabric.snapshot import Snapshot
 from agent_fabric.tracker import IDLE, POLL, Change, Feed, Tracked, Tracker, connect
 from agent_fabric.wikirepo import GitError
@@ -57,6 +57,13 @@ CREATE TABLE IF NOT EXISTS digests (
     retry_at TEXT,                -- in UTC: when to try a write that failed again
     failures INTEGER NOT NULL DEFAULT 0,  -- in a row
     error TEXT                    -- why the last failed, logged once
+);
+CREATE TABLE IF NOT EXISTS drafts (  -- the panel's, never committed (§4.3, §4.8)
+    session_id TEXT PRIMARY KEY,
+    at TEXT NOT NULL,             -- in UTC: the turn end it was rendered at
+    goal TEXT NOT NULL,           -- its summary, redacted like its text: the first prompt's first line
+    tests TEXT NOT NULL,          -- and the last test run's line, '' with none
+    text TEXT NOT NULL            -- the digest as it would be written now, redacted
 );
 """
 
@@ -117,6 +124,11 @@ class Digester:
                 self._snapshot(session_id, now)
             except Exception:  # one session's mustn't hold the place, and every digest after it, back
                 log.exception("snapshot of %s failed", session_id)
+        for session_id in dict.fromkeys(change.session_id for _, change in changes if change.kind == "turn_end"):
+            try:
+                self._draft(session_id, now)
+            except Exception:  # as for a snapshot: the panel goes without, and nothing else waits
+                log.exception("draft of %s failed", session_id)
         for session_id in finalized:  # the rules on the whole session, and the drift its last snapshot found
             try:
                 session = self._tracker.session(session_id)
@@ -254,13 +266,8 @@ class Digester:
             self._done(session_id)
             return None
         try:
-            meta = feed.source.session(session_id)
+            meta, messages = _transcript(feed, session, row)
             seen = datetime.fromisoformat(row["first_seen"])
-            if meta.started_at is None:
-                # No times at all, as from a source that keeps none: it began when kb first saw it, and ended at its
-                # last change the tracker saw.
-                meta = meta.model_copy(update={"started_at": seen, "ended_at": meta.ended_at or session.active_at})
-            messages = feed.source.messages(session_id, 0).messages
             text = digest.render(
                 meta, messages, _snapshots(row), project=session.project, revision=session.finalizations
             )
@@ -286,6 +293,22 @@ class Digester:
         self._done(session_id)
         log.info("digest of %s: %s %s", session_id, written.where, written.path)
         return written
+
+    def _draft(self, session_id: str, now: datetime) -> None:
+        """The draft digest at a turn end, for the panel (§4.3): only while the session is active, so a backlog read
+        on fabricd's first start doesn't render one beside each digest. Local only, so redacted as a local one is."""
+        session, row = self._tracker.session(session_id), self._row(session_id)
+        feed = self._feeds.get(session.feed) if session else None
+        if session is None or row is None or feed is None or session.state != "active":
+            return
+        meta, messages = _transcript(feed, session, row)
+        text = digest.render(meta, messages, _snapshots(row), project=session.project, revision=session.finalizations)
+        summary = digest.summary(meta, messages)
+        with self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO drafts (session_id, at, goal, tests, text) VALUES (?, ?, ?, ?, ?)",
+                (session_id, now.isoformat(), redact(summary.goal), redact(summary.tests), redact(text)),
+            )
 
     def _failed(self, row: sqlite3.Row, now: datetime, error: Exception) -> None:
         reason = f"{type(error).__name__}: {error}"
@@ -338,6 +361,16 @@ async def run(
             log.exception("digester step failed")
         with suppress(TimeoutError):
             await asyncio.wait_for(wake.wait(), every)
+
+
+def _transcript(feed: Feed, session: Tracked, row: sqlite3.Row) -> tuple[SessionMeta, list[Message]]:
+    meta = feed.source.session(session.id)
+    if meta.started_at is None:
+        # No times at all, as from a source that keeps none: it began when kb first saw it, and ended at its last
+        # change the tracker saw.
+        seen = datetime.fromisoformat(row["first_seen"])
+        meta = meta.model_copy(update={"started_at": seen, "ended_at": meta.ended_at or session.active_at})
+    return meta, list(feed.source.messages(session.id, 0).messages)
 
 
 def _gist(reason: str) -> str:
