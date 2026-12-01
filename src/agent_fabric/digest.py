@@ -226,7 +226,7 @@ def render(
     shells = [(ordinal, action) for ordinal, action in actions if action.kind == "shell"]
     shown = [_redacted_message(message) for message in said]
     prompts = [message for message in shown if message.role == "user"]
-    final = _final(shown)
+    final, asked = _final(shown), _final(said)  # shown, and as written, which whether it asks is read from
     tests = [run for ordinal, action in shells if (run := test_run(ordinal, action)) is not None]
     first, last = (snapshots[0], snapshots[-1]) if snapshots else (None, None)
     stamps = sorted(_stamps(said))
@@ -246,7 +246,7 @@ def render(
         "outcome": {
             "last_tests": None if not tests or tests[-1].ok is None else "passed" if tests[-1].ok else "failed",
             "uncommitted_changes": last.uncommitted if last else None,
-            "ends_with_question": bool(final and final.content and final.content.rstrip().endswith("?")),
+            "ends_with_question": bool(asked and asked.content and asked.content.rstrip().endswith("?")),
         },
         "counts": {
             "prompts": len(prompts),

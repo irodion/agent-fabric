@@ -135,7 +135,9 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   Its rows and the changes it notices live in `state.db`; `tracker.run` drives it, with the sources read in a worker
   thread.
 - **Digests.** `digest.render` turns a session's messages and git snapshots into §4.4's Markdown, a pure function
-  with no clock, so a session renders the same bytes each time; `digest.path` names its file. `snapshot.take` reads
+  with no clock, so a session renders the same bytes each time; it redacts what a section shows before the section
+  cuts it, and works out counts and exit codes from the text as written (§4.5). `digest.path` names its file.
+  `snapshot.take` reads
   a session's folder through git, read-only; which commits are the session's is §4.4's Git snapshots.
   `writer.write` redacts a digest and puts it in its workspace's wiki, quarantine or local folder by §4.5's allow
   list and gitleaks; it commits in the wiki's own checkout, the user's too, only while that is clean on `main`.
