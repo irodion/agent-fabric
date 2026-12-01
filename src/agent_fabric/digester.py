@@ -93,7 +93,10 @@ class Digester:
         now = now.astimezone(UTC)
         while changes := self._tracker.changes(self._place(), limit=BATCH):
             self._follow(changes, now)
-        self._prune(now)
+        try:
+            self._prune(now)
+        except Exception:  # as on a database locked too long: the next step tries again
+            log.exception("pruning the drafts failed")
         found = []
         for row in self._due(now):
             try:

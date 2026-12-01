@@ -321,6 +321,8 @@ def test_the_page_runs_only_its_own_script_and_style(panel: Panel) -> None:
     assert "script-src 'self'" in policy
     assert "unsafe-inline" not in policy
     assert done.headers["X-Content-Type-Options"] == "nosniff"
+    # A browser sends the page's own Origin with its dismiss only where the policy lets the page's origin through.
+    assert done.headers["Referrer-Policy"] == "same-origin"
     for asset, kind in (("panel.js", "text/javascript"), ("panel.css", "text/css")):
         served = httpx.get(f"{panel.origin}/{asset}")
         assert served.status_code == 200
@@ -388,6 +390,21 @@ def test_a_change_since_the_page_was_read_comes_when_its_stream_connects(lab: La
     with httpx.stream("GET", f"{panel.origin}/events", params={"since": now[1]}, timeout=2) as stream:
         lines = stream.iter_lines()
         assert next_event(lines) == "event: ready"
+        with pytest.raises(httpx.ReadTimeout):
+            next_event(lines)
+
+
+def test_a_step_that_changes_nothing_sends_no_change(lab: Lab, panel: Panel) -> None:
+    """Else every open page would read itself again at each of fabricd's steps."""
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+    with httpx.stream("GET", f"{panel.origin}/events", timeout=2) as stream:
+        lines = stream.iter_lines()
+        assert next_event(lines) == "event: ready"
+
+        lab.step(T0 + 11 * SECOND)  # nothing new
+
         with pytest.raises(httpx.ReadTimeout):
             next_event(lines)
 

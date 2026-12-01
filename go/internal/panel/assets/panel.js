@@ -2,11 +2,15 @@
 // session shown, where each part was scrolled to and which draft sections were open.
 "use strict";
 (() => {
-  // The page shows the latest live session when none is named: name it, so a refresh doesn't move to another.
-  const shown = document.getElementById("detail")?.dataset.session;
-  if (shown && !new URLSearchParams(location.search).has("s")) {
-    history.replaceState(null, "", `/?s=${encodeURIComponent(shown)}`);
-  }
+  // The page shows the latest live session when none is named: name it, so a refresh doesn't move to another, also
+  // once one first shows on a page opened before any did.
+  const pin = () => {
+    const shown = document.getElementById("detail")?.dataset.session;
+    if (shown && !new URLSearchParams(location.search).has("s")) {
+      history.replaceState(null, "", `/?s=${encodeURIComponent(shown)}`);
+    }
+  };
+  pin();
   const keep = () => ({
     feed: document.querySelector("#feed .strip")?.scrollLeft ?? 0,
     sections: new Map(
@@ -42,6 +46,7 @@
         const kept = keep();
         document.getElementById("panel").replaceWith(read.getElementById("panel"));
         restore(kept);
+        pin();
       }
     } finally {
       reading = false;
