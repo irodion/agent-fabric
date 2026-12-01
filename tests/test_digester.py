@@ -34,6 +34,11 @@ LATER = T0 + IDLE + MINUTE  # when the first turn's session has finalized
 
 @pytest.fixture
 def env(tmp_path: Path) -> dict[str, str]:
+    return an_env(tmp_path)
+
+
+def an_env(tmp_path: Path) -> dict[str, str]:
+    """A home with a stand-in gitleaks, and git's identity."""
     home = tmp_path / "home"
     home.mkdir()
     a_stub(tmp_path / "stubs", "gitleaks", GITLEAKS)
@@ -50,6 +55,11 @@ def env(tmp_path: Path) -> dict[str, str]:
 
 @pytest.fixture
 def repo(tmp_path: Path, env: dict[str, str]) -> Path:
+    return a_repo(tmp_path, env)
+
+
+def a_repo(tmp_path: Path, env: dict[str, str]) -> Path:
+    """The project's checkout, with its origin and a first commit."""
     folder = tmp_path / "proj"
     folder.mkdir()
     for args in (
