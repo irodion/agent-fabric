@@ -4,6 +4,7 @@ session's loops, flags and draft beside them."""
 
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -306,9 +307,9 @@ def test_kb_panel_runs_kb_go_panel_in_its_place(tmp_path: Path) -> None:
     stub.chmod(0o755)
     kb = [sys.executable, "-c", "from agent_fabric.cli import main; main()"]
 
-    done = subprocess.run(
-        [*kb, "panel"], capture_output=True, text=True, check=False, env={"PATH": str(tmp_path), "HOME": "/"}
-    )
+    env = {"PATH": str(tmp_path), "HOME": "/", "PYTHONPATH": os.environ.get("PYTHONPATH", "")}  # the kb under test
+
+    done = subprocess.run([*kb, "panel"], capture_output=True, text=True, check=False, env=env)
 
     assert (done.returncode, done.stdout) == (0, "kb-go panel\n")
 
