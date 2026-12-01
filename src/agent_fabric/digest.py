@@ -231,6 +231,8 @@ def render(
     final = _final(said)
     tests = [run for ordinal, action in shells if (run := test_run(ordinal, action)) is not None]
     first, last = (snapshots[0], snapshots[-1]) if snapshots else (None, None)
+    if last is not None and last.diff:  # whole, keeping its lines, before the changes and markers cut it
+        last = dataclass_replace(last, diff=redact(last.diff))
     stamps = sorted(_stamps(said))
     start = _utc(started(meta, messages))
     end = stamps[-1] if stamps else _utc(meta.ended_at)
@@ -533,7 +535,7 @@ def _changes(first: Snapshot | None, last: Snapshot | None) -> _Section:
         more = len(last.untracked) - MAX_FILES
         names = ", ".join(f"`{_inline(name)}`" for name in last.untracked[:MAX_FILES])
         head.append("Untracked: " + names + (f", and {more} more" if more > 0 else ""))
-    lines = redact(last.diff).rstrip("\n").split("\n") if last.diff else []  # whole, before it's cut to its head
+    lines = last.diff.rstrip("\n").split("\n") if last.diff else []
     entries: tuple[str, ...] = ()
     if lines:
         shown = "\n".join(lines[:DIFF_LINES])
@@ -554,7 +556,7 @@ def _markers(diff: str) -> Iterable[str]:
         for line, added in added_lines(found):
             for kind, pattern in MARKERS:
                 if pattern.search(added):
-                    shown = redact(added.strip())[:MAX_MARKER]
+                    shown = added.strip()[:MAX_MARKER]
                     yield f"- {kind} · `{_inline(found.path)}:{line}` · `{_inline(shown)}`"
                     break
 
@@ -612,21 +614,11 @@ def _final(said: Sequence[Message]) -> Message | None:
 
 
 def _redacted_message(message: Message) -> Message:
-    """A message with its prompt or answer, its thinking and its tools' results redacted whole: not the tools' inputs,
-    which `events` reads commands from as JSON."""
-    calls = tuple(
-        call.model_copy(
-            update={
-                "result_content": _redact(call.result_content),
-                "result_events": tuple(
-                    event.model_copy(update={"content": _redact(event.content)}) for event in call.result_events
-                ),
-            }
-        )
-        for call in message.tool_calls
+    """A message with its prompt or answer and its thinking redacted whole. Not its tools' inputs and results, which
+    `events` reads commands, exit codes and JSON from: a key with no END line would take what follows it."""
+    return message.model_copy(
+        update={"content": _redact(message.content), "thinking_text": _redact(message.thinking_text)}
     )
-    update = {"content": _redact(message.content), "thinking_text": _redact(message.thinking_text)}
-    return message.model_copy(update=update | {"tool_calls": calls})
 
 
 def _redacted_action(action: Action) -> Action:
