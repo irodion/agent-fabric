@@ -169,22 +169,25 @@ const feedSize = 40
 
 // feed is every project's latest turn ends and flags, newest first; a turn end before the flags read with it.
 func feed(db *sql.DB, has map[string]bool) ([]Event, error) {
-	summary := `'', ''`
+	// Each part's newest first, then merged: the work stays the feed's size however long the history is.
+	summary, drafts := `'', ''`, ""
 	if has["drafts"] { // a session's latest turn end has its draft's summary
 		summary = `CASE WHEN c.id = (SELECT MAX(id) FROM changes WHERE session_id = c.session_id AND kind = 'turn_end')
-			THEN (SELECT goal FROM drafts WHERE session_id = c.session_id) END,
-			CASE WHEN c.id = (SELECT MAX(id) FROM changes WHERE session_id = c.session_id AND kind = 'turn_end')
-			THEN (SELECT tests FROM drafts WHERE session_id = c.session_id) END`
+			THEN d.goal END, CASE WHEN c.id = (SELECT MAX(id) FROM changes WHERE session_id = c.session_id
+			AND kind = 'turn_end') THEN d.tests END`
+		drafts = ` LEFT JOIN drafts d ON d.session_id = c.session_id`
 	}
-	query := `SELECT c.at, 0, c.id, c.session_id, s.agent, s.project, '', '', 0, ` + summary + `
-		FROM changes c JOIN sessions s ON s.id = c.session_id WHERE c.kind = 'turn_end' AND s.headless = 0`
+	query := `SELECT c.at, 0, c.id, c.session_id, c.agent, c.project, '', '', 0, ` + summary + `
+		FROM (SELECT c.id, c.at, c.session_id, s.agent, s.project FROM changes c JOIN sessions s ON s.id = c.session_id
+			WHERE c.kind = 'turn_end' AND s.headless = 0 ORDER BY c.at DESC, c.id DESC LIMIT ?1) c` + drafts
 	if has["flags"] && has["loops"] {
-		query += ` UNION ALL SELECT f.at, 1, f.id, f.session_id, s.agent, s.project, f.rule, f.detail,
+		query += ` UNION ALL SELECT f.at, 1, f.id, f.session_id, f.agent, f.project, f.rule, f.detail,
 			COALESCE((SELECT l.id FROM loops l WHERE l.workspace = f.workspace AND l.project = f.project
 				AND l.rule = f.rule AND l.subject = f.subject), 0), '', ''
-			FROM flags f JOIN sessions s ON s.id = f.session_id WHERE s.headless = 0`
+			FROM (SELECT f.* FROM flags f JOIN sessions s ON s.id = f.session_id WHERE s.headless = 0
+				ORDER BY f.at DESC, f.id DESC LIMIT ?1) f`
 	}
-	rows, err := db.Query(query+` ORDER BY 1 DESC, 2, 3 DESC LIMIT ?`, feedSize)
+	rows, err := db.Query(query+` ORDER BY 1 DESC, 2, 3 DESC LIMIT ?1`, feedSize)
 	if err != nil {
 		return nil, err
 	}
@@ -361,10 +364,15 @@ func loops(db *sql.DB, where string, args ...any) ([]Loop, error) {
 	return found, rows.Err()
 }
 
-// ErrNoLoop is a dismiss of a loop state.db doesn't have.
-var ErrNoLoop = errors.New("no such loop")
+// ErrNoLoop is a dismiss of a loop state.db doesn't have; ErrNotOpen, of one no longer open, as a page read before
+// the loop closed would ask for.
+var (
+	ErrNoLoop  = errors.New("no such loop")
+	ErrNotOpen = errors.New("that loop is no longer open")
+)
 
-// Dismiss marks a loop dismissed by a person, as `kb loop close` does (docs/design.md §4.8).
+// Dismiss marks an open loop dismissed by a person, as `kb loop close` does (docs/design.md §4.8). Only an open one:
+// a claim closed by its passing tests reopens on its next false claim, which a dismissed one never does.
 func (s Store) Dismiss(id int, now time.Time) error {
 	if _, err := os.Stat(s.Path); errors.Is(err, fs.ErrNotExist) {
 		return ErrNoLoop
@@ -374,17 +382,24 @@ func (s Store) Dismiss(id int, now time.Time) error {
 		return err
 	}
 	defer db.Close()
-	done, err := db.Exec(`UPDATE loops SET status = 'dismissed', changed_at = ? WHERE id = ?`, isoformat(now), id)
+	done, err := db.Exec(`UPDATE loops SET status = 'dismissed', changed_at = ? WHERE id = ? AND status = 'open'`,
+		isoformat(now), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return ErrNoLoop
 		}
 		return err
 	}
-	if changed, err := done.RowsAffected(); err != nil || changed != 1 {
-		return errors.Join(ErrNoLoop, err)
+	if changed, err := done.RowsAffected(); err != nil || changed == 1 {
+		return err
 	}
-	return nil
+	var status string
+	if err := db.QueryRow(`SELECT status FROM loops WHERE id = ?`, id).Scan(&status); errors.Is(err, sql.ErrNoRows) {
+		return ErrNoLoop
+	} else if err != nil {
+		return err
+	}
+	return ErrNotOpen
 }
 
 // isoformat writes a time in UTC as Python's isoformat does, which the rest of `state.db` holds.

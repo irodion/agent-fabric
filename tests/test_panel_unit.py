@@ -103,6 +103,8 @@ def test_a_panel_without_kb_go_says_to_install_it(lab: Lab) -> None:
         ('listen = "::1:8090"', "[panel] listen"),
         ('listen = "devbox:8090"', "[panel] listen"),
         ('listen = "127.0.0.1:99999"', "[panel] listen"),
+        ('listen = "127.0.0.1:+8090"', "[panel] listen"),
+        ('listen = "[fe80::1%lo]:8090"', "[panel] listen"),
         ("listen = 8090", "[panel] listen"),
         ('hosts = "devbox"', "[panel] hosts"),
         ('hosts = ["devbox:8090"]', "[panel] hosts"),

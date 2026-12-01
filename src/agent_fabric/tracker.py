@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS changes (
     ordinal INTEGER NOT NULL,
     at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS changes_by_session ON changes (session_id, kind);  -- the panel's per session (§4.8)
 """
 
 

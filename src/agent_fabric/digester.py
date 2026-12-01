@@ -40,6 +40,8 @@ RETRY = timedelta(minutes=1)  # after a failed write, doubling with each failure
 MAX_RETRY = timedelta(hours=1)
 BATCH = 100  # changes read, and their place saved, at a time: a backlog after an outage is worked through in parts
 DEFAULT = ""  # the default workspace, in the `workspace` column
+SUMMARY_LINE = 200  # characters of a draft's goal and test line kept for the panel
+DRAFTS_KEPT = timedelta(days=1)  # how long a draft outlives its turn end: the panel lists the last day's sessions
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS digester (
@@ -124,9 +126,10 @@ class Digester:
                 self._snapshot(session_id, now)
             except Exception:  # one session's mustn't hold the place, and every digest after it, back
                 log.exception("snapshot of %s failed", session_id)
-        for session_id in dict.fromkeys(change.session_id for _, change in changes if change.kind == "turn_end"):
+        ended = {change.session_id: change.at for _, change in changes if change.kind == "turn_end"}  # the latest
+        for session_id, at in ended.items():
             try:
-                self._draft(session_id, now)
+                self._draft(session_id, at)
             except Exception:  # as for a snapshot: the panel goes without, and nothing else waits
                 log.exception("draft of %s failed", session_id)
         for session_id in finalized:  # the rules on the whole session, and the drift its last snapshot found
@@ -294,21 +297,32 @@ class Digester:
         log.info("digest of %s: %s %s", session_id, written.where, written.path)
         return written
 
-    def _draft(self, session_id: str, now: datetime) -> None:
-        """The draft digest at a turn end, for the panel (§4.3): only while the session is active, so a backlog read
-        on fabricd's first start doesn't render one beside each digest. Local only, so redacted as a local one is."""
+    def _draft(self, session_id: str, ended: datetime) -> None:
+        """The draft digest at the turn end at `ended`, for the panel (§4.3): only while the session is active, so a
+        backlog read on fabricd's first start doesn't render one beside each digest, and not for a headless run, which
+        the panel doesn't list. Local only, so redacted as a local one is, each line whole before it's cut, as a cut
+        can hide what makes a secret recognisable. Drafts of turns that ended over a day ago go, as the panel lists
+        only the sessions of the last day."""
         session, row = self._tracker.session(session_id), self._row(session_id)
         feed = self._feeds.get(session.feed) if session else None
-        if session is None or row is None or feed is None or session.state != "active":
+        if session is None or row is None or feed is None or session.state != "active" or session.headless:
             return
         meta, messages = _transcript(feed, session, row)
         text = digest.render(meta, messages, _snapshots(row), project=session.project, revision=session.finalizations)
         summary = digest.summary(meta, messages)
+        ended = ended.astimezone(UTC)
         with self._db:
             self._db.execute(
                 "INSERT OR REPLACE INTO drafts (session_id, at, goal, tests, text) VALUES (?, ?, ?, ?, ?)",
-                (session_id, now.isoformat(), redact(summary.goal), redact(summary.tests), redact(text)),
+                (
+                    session_id,
+                    ended.isoformat(),
+                    redact(summary.goal)[:SUMMARY_LINE],
+                    redact(summary.tests)[:SUMMARY_LINE],
+                    redact(text),
+                ),
             )
+            self._db.execute("DELETE FROM drafts WHERE at < ?", ((ended - DRAFTS_KEPT).isoformat(),))
 
     def _failed(self, row: sqlite3.Row, now: datetime, error: Exception) -> None:
         reason = f"{type(error).__name__}: {error}"

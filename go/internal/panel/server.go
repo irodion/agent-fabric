@@ -100,14 +100,19 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 			return
 		}
 		id, err := strconv.Atoi(r.PathValue("id"))
-		if err == nil {
+		if err != nil {
+			err = ErrNoLoop
+		} else {
 			err = store.Dismiss(id, time.Now())
 		}
-		if errors.Is(err, ErrNoLoop) || err != nil && id == 0 {
+		switch {
+		case errors.Is(err, ErrNoLoop):
 			http.Error(w, "kb panel: no such loop", http.StatusNotFound)
 			return
-		}
-		if err != nil {
+		case errors.Is(err, ErrNotOpen):
+			http.Error(w, "kb panel: "+err.Error(), http.StatusConflict)
+			return
+		case err != nil:
 			http.Error(w, "kb panel: can't write state.db: "+err.Error(), http.StatusInternalServerError)
 			return
 		}

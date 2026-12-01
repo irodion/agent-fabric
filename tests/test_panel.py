@@ -212,6 +212,18 @@ def test_dismissing_a_loop_closes_it_and_takes_it_off_the_page(lab: Lab, panel: 
     assert "test-disabled" not in panel.page("s2")["carried"]
 
 
+def test_a_loop_no_longer_open_isnt_dismissed_again(lab: Lab, panel: Panel) -> None:
+    """As from a page read before the loop closed: a claim closed by passing tests must stay closed, not dismissed."""
+    a_skip_then_a_todo(lab)
+    assert panel.dismiss(1).status_code == 303
+    before = loops(lab)
+
+    done = panel.dismiss(1)
+
+    assert done.status_code == 409
+    assert loops(lab) == before
+
+
 @pytest.mark.parametrize("origin", ["http://evil.example", "null", ""])
 def test_a_dismiss_from_another_page_is_refused(lab: Lab, panel: Panel, origin: str) -> None:
     a_skip_then_a_todo(lab)
@@ -258,6 +270,8 @@ def test_a_host_listed_in_the_config_is_served(lab: Lab, kb_go: Path) -> None:
         ('[panel]\nlisten = "[::]:8090"\n', "[panel] listen"),
         ('[panel]\nlisten = ":8090"\n', "[panel] listen"),
         ('[panel]\nlisten = "devbox:8090"\n', "[panel] listen"),
+        ('[panel]\nlisten = "127.0.0.1:+8090"\n', "[panel] listen"),
+        ('[panel]\nlisten = "[fe80::1%lo]:8090"\n', "[panel] listen"),
         ("[panel]\nlisten = 8090\n", "[panel] listen"),
         ('[panel]\nhosts = "devbox"\n', "[panel] hosts"),
         ("[panel\n", "config.toml"),
@@ -374,6 +388,27 @@ def test_a_turn_end_leaves_a_redacted_draft_with_its_goal_and_last_test_run(lab:
     assert "Final message > All tests pass." in page["draft"]
     assert "[redacted]" in page["draft"]
     assert TOKEN not in panel.html("s1")
+
+
+def test_a_secret_across_the_goals_cut_is_redacted_whole(lab: Lab, panel: Panel) -> None:
+    lab.source.say("s1", "user", "x" * 190 + f" token={TOKEN}", T0)
+    lab.source.say("s1", "assistant", "Done.", T0 + SECOND)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    goal = panel.page("s1")["goal"]
+
+    assert "ghp_" not in goal
+    assert goal.startswith("x" * 190)
+
+
+def test_a_headless_run_gets_no_draft(lab: Lab, panel: Panel) -> None:
+    lab.source.add("h1", cwd=str(lab.repo), entrypoint="sdk-cli")
+    a_failing_test_run(lab, "h1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    assert "No draft" in panel.page("h1")["draft"]
 
 
 def test_a_session_first_seen_already_finished_has_no_draft(lab: Lab, panel: Panel) -> None:

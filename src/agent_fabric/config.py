@@ -278,6 +278,8 @@ def _an_address(listen: str) -> bool:
         host = host[1:-1]
     elif ":" in host:  # an IPv6 address needs its brackets beside a port
         return False
+    if "%" in host:  # a zone, which Go's net.ParseIP, and so kb-go panel, refuses
+        return False
     try:
         return not ipaddress.ip_address(host).is_unspecified
     except ValueError:

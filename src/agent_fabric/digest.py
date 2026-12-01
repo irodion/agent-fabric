@@ -30,7 +30,6 @@ MAX_ERRORS = 20
 MAX_COMMAND = 300  # characters of a command shown in the table
 MAX_MARKER = 200
 MAX_FILES = 200  # files named in the front matter, the stat and the untracked list
-SUMMARY_LINE = 200  # characters of a draft's goal and test line the panel shows
 # Over the cap, sections are cut in this order; prompts never, as typed text isn't cut.
 CUT_ORDER = ("Commands", "Changes", "Tests", "Errors", "Commits", "Markers", "Final message")
 IDLE = timedelta(minutes=5)  # a gap longer than this between two messages isn't active time
@@ -193,7 +192,7 @@ def started(meta: SessionMeta, messages: Sequence[Message]) -> datetime | None:
 @dataclass(frozen=True)
 class Summary:
     """What the panel shows of a draft beside its text (docs/design.md §4.8): the session's goal, its first prompt's
-    first line, and its last test run's line, '' where it has none."""
+    first line, and its last test run's line, '' where it has none. Whole: whoever keeps them redacts, then cuts."""
 
     goal: str
     tests: str
@@ -205,7 +204,7 @@ def summary(meta: SessionMeta, messages: Sequence[Message]) -> Summary:
     shells = [(event.ordinal, action) for event in events(meta, said) for action in event.actions]
     tests = [run for ordinal, action in shells if action.kind == "shell" and (run := test_run(ordinal, action))]
     line = _test_line(tests[-1]).removeprefix("- ") if tests else ""
-    return Summary(prompt.strip().split("\n", 1)[0][:SUMMARY_LINE], line[:SUMMARY_LINE])
+    return Summary(prompt.strip().split("\n", 1)[0], line)
 
 
 def render(

@@ -32,7 +32,7 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 <section id="live"><h2>Live</h2>{{range .Live}}{{template "session" (pair $ .)}}{{else}}<p class="none">No live session.</p>{{end}}</section>
 <section id="finished"><h2>Finished today</h2>{{range .Finished}}{{template "session" (pair $ .)}}{{else}}<p class="none">None.</p>{{end}}</section>
 </nav>
-{{with .Selected}}<main id="detail">
+{{with .Selected}}<main id="detail" data-session="{{.ID}}">
 <header id="session"><span class="mark {{if .Live}}live{{else}}idle{{end}}"></span><b>{{.Project}}</b><span>{{.Agent}}</span>
 <span class="muted">started {{ago $.Now .Started}}, turn ends: {{.Turns}}</span><span class="mono muted">{{.ID}}</span></header>
 <div class="panes"><div class="pane">
