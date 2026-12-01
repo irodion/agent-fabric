@@ -364,7 +364,7 @@ def _commands(session_id: str, shells: list[tuple[int, Action]]) -> _Section:
         if len(command) > MAX_COMMAND:
             command = command[:MAX_COMMAND] + f"… (kb show {session_id}#{ordinal})"
         code = str(action.exit_code) if action.exit_code is not None else action.status or ""
-        error = redact(_first_error(action.output)) if action.failed else ""
+        error = redact(_first_error(action.output))[:MAX_COMMAND] if action.failed else ""  # redacted, then cut
         kind = "test" if test_run(ordinal, action) else command_kind(action.command)
         rows.append(f"| #{ordinal} | {_cell(command)} | {code} | {kind} | {_cell(error)} |")
     head = ("| # | command | exit | kind | first error line |", "|---|---|---|---|---|") if rows else ()
@@ -509,7 +509,7 @@ def _errors(session_id: str, actions: list[tuple[int, Action]]) -> _Section:
         cut = f"\n[… {len(lines) - ERROR_TAIL} lines before: kb show {session_id}#{ordinal}]" * (
             len(lines) > ERROR_TAIL
         )
-        first = _inline(redact(_first_error(action.output)))
+        first = _inline(redact(_first_error(action.output))[:MAX_COMMAND])
         entry = f"- #{ordinal} {action.kind} `{_inline(what[:MAX_COMMAND])}` · {status}: {first}"
         entries.append(entry + cut + ("\n" + _fenced(tail) if tail else ""))
     head = (f"{len(distinct) - len(kept)} earlier errors not shown.",) if len(distinct) > len(kept) else ()
@@ -638,14 +638,14 @@ def _redact(text: str | None) -> str | None:
 
 
 def _first_error(output: str | None) -> str:
+    """The line that says what went wrong, whole: whoever shows it redacts it, then cuts it to MAX_COMMAND."""
     # Not the `Exit code N` Claude Code starts a failed command's output with: the exit column has it.
     lines = [
         line.strip()
         for line in ANSI.sub("", output or "").split("\n")
         if line.strip() and not EXIT_HEADER.match(line)
     ]
-    found = next((line for line in lines if ERRORS.search(line)), lines[0] if lines else "")
-    return found[:MAX_COMMAND]
+    return next((line for line in lines if ERRORS.search(line)), lines[0] if lines else "")
 
 
 def _stamps(messages: Iterable[Message]) -> Iterable[datetime]:

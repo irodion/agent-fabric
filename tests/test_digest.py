@@ -148,6 +148,17 @@ def test_an_unended_key_in_an_output_keeps_the_exit_code_after_it() -> None:
         assert line not in text
 
 
+def test_a_token_across_the_first_error_lines_cut_is_redacted_whole() -> None:
+    """Cut first, the token would keep fewer characters than its pattern needs (review of PR #70)."""
+    token = "ghp_" + "A" * 36
+    output = f"Exit code 1\nerror: {'x' * 283} {token}"
+
+    text = digest([bash(4, "deploy", output)])
+
+    assert "ghp_A" not in text
+    assert "[redacted]" in section(text, "Errors")
+
+
 def test_a_test_run_after_an_unended_key_keeps_its_counts() -> None:
     """Its counts are read from the output as written; only what the digest shows is redacted."""
     output = f"Exit code 1\n-----BEGIN RSA PRIVATE KEY-----\n{PAYLOAD}\nE AssertionError\n" + (
