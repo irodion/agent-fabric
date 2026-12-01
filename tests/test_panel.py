@@ -2,9 +2,12 @@
 (docs/design.md §4.8). The page is layout C1: the feed across the top, the sessions down the left, the chosen
 session's loops, flags and draft beside them."""
 
+import io
 import json
 import subprocess
+import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
@@ -14,6 +17,8 @@ import httpx
 import pytest
 from test_digester import LATER, Lab, a_repo, an_env, git
 from test_tracker import SECOND, T0, shell, turn
+
+from agent_fabric import cli
 
 LISTEN = '[panel]\nlisten = "127.0.0.1:0"\n'
 
@@ -64,6 +69,16 @@ class Panel:
     def page(self, session: str | None = None) -> dict[str, str]:
         return texts(self.html(session))
 
+    @property
+    def origin(self) -> str:
+        return self.url.rstrip("/")
+
+    def dismiss(self, loop: int, origin: str | None = None, host: str | None = None) -> httpx.Response:
+        headers = {"Origin": self.origin if origin is None else origin} if origin != "" else {}
+        if host:
+            headers["Host"] = host
+        return httpx.post(f"{self.origin}/loops/{loop}/dismiss", data={"s": "s2"}, headers=headers)
+
 
 def configure(lab: Lab, text: str) -> None:
     config = Path(lab.env["HOME"]) / ".config" / "agent-fabric" / "config.toml"
@@ -78,9 +93,9 @@ def lab(tmp_path: Path) -> Lab:
     return Lab(tmp_path, env, a_repo(tmp_path, env))
 
 
-@pytest.fixture
-def panel(lab: Lab, kb_go: Path) -> Iterator[Panel]:
-    configure(lab, LISTEN)
+@contextmanager
+def started(lab: Lab, kb_go: Path, config: str = LISTEN) -> Iterator[Panel]:
+    configure(lab, config)
     process = subprocess.Popen([str(kb_go), "panel"], env=lab.env, stderr=subprocess.PIPE, text=True)
     assert process.stderr is not None
     line = process.stderr.readline()
@@ -90,6 +105,12 @@ def panel(lab: Lab, kb_go: Path) -> Iterator[Panel]:
     finally:
         process.terminate()
         process.wait(10)
+
+
+@pytest.fixture
+def panel(lab: Lab, kb_go: Path) -> Iterator[Panel]:
+    with started(lab, kb_go) as running:
+        yield running
 
 
 def test_a_live_session_is_listed_and_a_headless_run_is_not(lab: Lab, panel: Panel) -> None:
@@ -168,6 +189,142 @@ def test_the_feed_shows_every_projects_flags_and_turn_ends_newest_first(lab: Lab
     assert "github.com/me/other" in feed
     assert feed.count("Turn end") == 3  # s1's, o1's and s2's
     assert feed.index("Turn end") < todo  # s2's, the newest, read with its TODO
+
+
+def loops(lab: Lab) -> list[str]:
+    """`kb loops --all` in the project, as a person reads them."""
+    result = cli.run(["loops", "--all"], env=lab.env, cwd=lab.repo, stdin=io.StringIO(), now=LATER)
+    assert result.exit_code == 0, result.stderr
+    return [line for line in result.stdout.splitlines() if line.startswith("L")]
+
+
+def test_dismissing_a_loop_closes_it_and_takes_it_off_the_page(lab: Lab, panel: Panel) -> None:
+    a_skip_then_a_todo(lab)
+    assert "L1  open  test-disabled" in loops(lab)[0]
+
+    done = panel.dismiss(1)
+
+    assert done.status_code == 303
+    assert done.headers["Location"] == "/?s=s2"
+    assert "L1  dismissed  test-disabled" in loops(lab)[0]
+    assert "test-disabled" not in panel.page("s2")["carried"]
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "null", ""])
+def test_a_dismiss_from_another_page_is_refused(lab: Lab, panel: Panel, origin: str) -> None:
+    a_skip_then_a_todo(lab)
+
+    done = panel.dismiss(1, origin=origin)
+
+    assert done.status_code == 403
+    assert "L1  open  test-disabled" in loops(lab)[0]
+
+
+def test_a_request_named_for_another_host_is_refused(lab: Lab, panel: Panel) -> None:
+    """As a page another site rebinds to the panel's address would send it: its own name, in Host and Origin."""
+    a_skip_then_a_todo(lab)
+    port = panel.origin.rsplit(":", 1)[1]
+    host = f"evil.example:{port}"
+
+    assert httpx.get(panel.url, headers={"Host": host}).status_code == 403
+    assert httpx.get(f"{panel.origin}/events", headers={"Host": host}).status_code == 403
+    assert panel.dismiss(1, origin=f"http://{host}", host=host).status_code == 403
+    assert "L1  open  test-disabled" in loops(lab)[0]
+
+
+def test_a_loopback_panel_answers_to_localhost(lab: Lab, panel: Panel) -> None:
+    port = panel.origin.rsplit(":", 1)[1]
+
+    assert httpx.get(panel.url, headers={"Host": f"localhost:{port}"}).status_code == 200
+
+
+def test_a_host_listed_in_the_config_is_served(lab: Lab, kb_go: Path) -> None:
+    a_skip_then_a_todo(lab)
+    config = '[panel]\nlisten = "127.0.0.1:0"\nhosts = ["devbox.example.ts.net"]\n'
+    with started(lab, kb_go, config) as running:
+        host = f"devbox.example.ts.net:{running.origin.rsplit(':', 1)[1]}"
+
+        assert httpx.get(running.url, headers={"Host": host}).status_code == 200
+        assert running.dismiss(1, origin=f"http://{host}", host=host).status_code == 303
+    assert "L1  dismissed  test-disabled" in loops(lab)[0]
+
+
+@pytest.mark.parametrize(
+    ("config", "said"),
+    [
+        ('[panel]\nlisten = "0.0.0.0:8090"\n', "[panel] listen"),
+        ('[panel]\nlisten = "[::]:8090"\n', "[panel] listen"),
+        ('[panel]\nlisten = ":8090"\n', "[panel] listen"),
+        ('[panel]\nlisten = "devbox:8090"\n', "[panel] listen"),
+        ("[panel]\nlisten = 8090\n", "[panel] listen"),
+        ('[panel]\nhosts = "devbox"\n', "[panel] hosts"),
+        ("[panel\n", "config.toml"),
+    ],
+)
+def test_a_panel_setting_it_cant_use_stops_it_with_exit_2(lab: Lab, kb_go: Path, config: str, said: str) -> None:
+    """A wildcard would serve every network the machine is on; a name, whatever it resolves to (§7)."""
+    configure(lab, config)
+
+    done = subprocess.run([str(kb_go), "panel"], env=lab.env, capture_output=True, text=True, timeout=30, check=False)
+
+    assert done.returncode == 2
+    assert said in done.stderr
+
+
+def test_the_page_runs_only_its_own_script_and_style(panel: Panel) -> None:
+    """A session's text is the agent's, untrusted (§7): escaped, and nothing on the page loads from elsewhere."""
+    done = httpx.get(panel.url)
+
+    policy = done.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in policy
+    assert "script-src 'self'" in policy
+    assert "unsafe-inline" not in policy
+    assert done.headers["X-Content-Type-Options"] == "nosniff"
+    for asset, kind in (("panel.js", "text/javascript"), ("panel.css", "text/css")):
+        served = httpx.get(f"{panel.origin}/{asset}")
+        assert served.status_code == 200
+        assert served.headers["Content-Type"].startswith(kind)
+        assert f"/{asset}" in done.text
+
+
+def test_an_agents_text_is_escaped(lab: Lab, panel: Panel) -> None:
+    lab.source.say("s1", "user", "<script>alert(1)</script> fix it", T0)
+    lab.source.say("s1", "assistant", "Done.", T0 + SECOND)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    html = panel.html("s1")
+
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; fix it" in html
+
+
+def next_event(lines: Iterator[str]) -> str:
+    return next(line for line in lines if line.startswith("event: "))
+
+
+def test_the_page_hears_of_each_change_to_state_db(lab: Lab, panel: Panel) -> None:
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    with httpx.stream("GET", f"{panel.origin}/events", timeout=10) as stream:
+        assert stream.headers["Content-Type"] == "text/event-stream"
+        lines = stream.iter_lines()
+        assert next_event(lines) == "event: ready"
+
+        lab.step(T0 + 10 * SECOND)  # its turn ends: the tracker and digester write
+
+        assert next_event(lines) == "event: change"
+
+
+def test_an_open_event_stream_doesnt_hold_up_a_stop(lab: Lab, panel: Panel) -> None:
+    with httpx.stream("GET", f"{panel.origin}/events", timeout=10) as stream:
+        assert next_event(stream.iter_lines()) == "event: ready"
+        began = time.monotonic()
+
+        panel.process.terminate()
+
+        assert panel.process.wait(10) == 0
+        assert time.monotonic() - began < 3
 
 
 def a_command(lab: Lab, sid: str, at: datetime, command: str) -> None:

@@ -1,24 +1,76 @@
 package panel
 
-import "html/template"
+import (
+	"embed"
+	"fmt"
+	"html/template"
+	"time"
+)
 
-var page = template.Must(template.New("page").Parse(`<!doctype html>
+//go:embed assets/panel.css assets/panel.js
+var assets embed.FS
+
+// page is layout C1 (docs/design.md §4.8). Everything on it is plain text, escaped: a session's text is the agent's.
+var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago, "pair": pair}).Parse(`
+{{- define "dismiss"}}<form method="post" action="/loops/{{.ID}}/dismiss"><input type="hidden" name="s" value="{{.Shown}}"><button>Dismiss</button></form>{{end -}}
+{{- define "loop"}}<div class="item"><span class="mark {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}"></span>
+<div><div><b>L{{.ID}}</b> <span class="rule {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}">{{.Rule}}</span></div><code>{{.Detail}}</code></div>
+{{template "dismiss" .}}</div>{{end -}}
+<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kb panel</title></head><body>
-<section id="feed"><h2>Feed</h2>{{range .Feed}}<a href="?s={{.Session}}">{{if .TurnEnd}}Turn end {{.Goal}} {{.Tests}}{{else}}{{if .Loop}}L{{.Loop}} {{end}}{{.Rule}} {{.Detail}}{{end}} {{.Project}} {{.Agent}}</a>{{end}}</section>
-<nav id="sessions">
-<section id="live"><h2>Live</h2>{{range .Live}}<a href="?s={{.ID}}">{{.Project}} {{.Agent}} {{.ID}}</a>{{end}}</section>
-<section id="finished"><h2>Finished</h2>{{range .Finished}}<a href="?s={{.ID}}">{{.Project}} {{.Agent}} {{.ID}}</a>{{end}}</section>
+<title>kb panel</title><link rel="stylesheet" href="/panel.css"><script src="/panel.js" defer></script></head>
+<body><div id="panel">
+<section id="feed" aria-label="Feed"><h2>Feed, newest first</h2><div class="strip">
+{{- range .Feed}}<a class="card" href="/?s={{.Session}}"><span class="sub">{{ago $.Now .At}}</span>
+{{- if .TurnEnd}}<span class="what"><span class="mark turn"></span> Turn end</span><span class="text">{{.Goal}}</span>{{if .Tests}}<span class="text mono">{{.Tests}}</span>{{end}}
+{{- else}}<span class="what"><span class="mark {{if .Loop}}loop{{else}}risk{{end}}"></span> {{if .Loop}}<b>L{{.Loop}}</b> {{end}}<span class="rule {{if .Loop}}loop{{else}}risk{{end}}">{{.Rule}}</span></span><code class="text">{{.Detail}}</code>{{end}}
+<span class="sub">{{.Project}}, {{.Agent}}</span></a>
+{{- else}}<p class="none">Nothing yet: turn ends and flags show here as fabricd reads the agents' sessions.</p>{{end}}
+</div></section>
+<div class="body">
+<nav id="sessions" aria-label="Sessions">
+<section id="live"><h2>Live</h2>{{range .Live}}{{template "session" (pair $ .)}}{{else}}<p class="none">No live session.</p>{{end}}</section>
+<section id="finished"><h2>Finished today</h2>{{range .Finished}}{{template "session" (pair $ .)}}{{else}}<p class="none">None.</p>{{end}}</section>
 </nav>
 {{with .Selected}}<main id="detail">
-<header id="session">{{.Project}} {{.Agent}} {{.ID}}</header>
-<section id="own"><h3>Open loops</h3>{{range $.Own}}<div>L{{.ID}} {{.Rule}} {{.Detail}}</div>{{end}}</section>
-<section id="carried"><h3>Carried over</h3>{{range $.Carried}}<div>L{{.ID}} {{.Rule}} {{.Detail}} from {{.Agent}}</div>{{end}}</section>
-<section id="flags"><h3>Flags</h3>{{range $.Flags}}<div>{{.Rule}} {{.Detail}} #{{.Ordinal}}</div>{{end}}</section>
-<section id="draft"><h3>Draft</h3>{{with $.Draft}}<dl><dt>Goal</dt><dd id="goal">{{.Goal}}</dd>
-<dt>Tests</dt><dd id="tests">{{if .Tests}}{{.Tests}}{{else}}no test run{{end}}</dd></dl>
+<header id="session"><span class="mark {{if .Live}}live{{else}}idle{{end}}"></span><b>{{.Project}}</b><span>{{.Agent}}</span>
+<span class="muted">started {{ago $.Now .Started}}, {{.Turns}} turn ends</span><span class="mono muted">{{.ID}}</span></header>
+<div class="panes"><div class="pane">
+<section id="own"><h3>Open loops</h3>{{range $.Own}}{{template "loop" .}}{{else}}<p class="none">None from this session.</p>{{end}}</section>
+<section id="carried"><h3>Carried over from earlier sessions</h3>{{range $.Carried}}<div class="item"><span class="mark carried"></span>
+<div><div><b>L{{.ID}}</b> <span class="rule carried">{{.Rule}}</span></div><code>{{.Detail}}</code><div class="sub">from {{.Agent}}, {{ago $.Now .Opened}}</div></div>
+{{template "dismiss" .}}</div>{{else}}<p class="none">None in this project.</p>{{end}}</section>
+<section id="flags"><h3>Flags</h3>{{range $.Flags}}<div class="item"><span class="mark risk"></span>
+<div><div><span class="rule risk">{{.Rule}}</span></div><code>{{.Detail}}</code><div class="sub">#{{.Ordinal}}, {{ago $.Now .At}}</div></div><span></span></div>{{else}}<p class="none">None.</p>{{end}}</section>
+</div>
+<div class="pane"><section id="draft"><h3>Draft</h3>{{with $.Draft}}<dl><dt>Goal</dt><dd id="goal">{{.Goal}}</dd>
+<dt>Tests</dt><dd id="tests">{{if .Tests}}{{.Tests}}{{else}}no test run{{end}}</dd><dt>At</dt><dd>the turn end {{ago $.Now .At}}</dd></dl>
 {{range .Sections}}<details{{if ne .Title "Front matter"}} open{{end}}><summary>{{.Title}}</summary><pre>{{.Text}}</pre></details>{{end}}
-{{else}}<p>No draft yet: one comes at the session's first turn end.</p>{{end}}</section>
-</main>{{end}}
-</body></html>
+{{else}}<p class="none">No draft yet: one comes at the session's next turn end while it's live.</p>{{end}}</section></div>
+</div></main>{{else}}<main id="detail"><p class="none">No session to show: pick one on the left once fabricd lists one.</p></main>{{end}}
+</div></div></body></html>
+{{define "session"}}{{with .Session}}<a href="/?s={{.ID}}"{{if and $.View.Selected (eq $.View.Selected.ID .ID)}} aria-current="page"{{end}}>
+<span class="name"><span class="mark {{if .Live}}live{{else}}idle{{end}}"></span><b>{{.Project}}</b><span class="count">{{index $.View.Counts .ID}}</span></span>
+<span class="sub">{{.Agent}}, {{if .Live}}started {{ago $.View.Now .Started}}{{else}}ended {{ago $.View.Now .Last}}{{end}}</span><span class="sub mono">{{.ID}}</span></a>{{end}}{{end}}
 `))
+
+// pair hands a session's row the view it's in.
+func pair(view View, session Session) map[string]any {
+	return map[string]any{"View": view, "Session": session}
+}
+
+// ago says how long before `now` a time was, roughly.
+func ago(now, at time.Time) string {
+	switch gone := now.Sub(at); {
+	case at.IsZero():
+		return "at an unknown time"
+	case gone < time.Minute:
+		return "just now"
+	case gone < time.Hour:
+		return fmt.Sprintf("%d min ago", int(gone.Minutes()))
+	case gone < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(gone.Hours()))
+	default:
+		return fmt.Sprintf("%d days ago", int(gone.Hours()/24))
+	}
+}
