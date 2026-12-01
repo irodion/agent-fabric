@@ -13,14 +13,13 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime, timedelta
 
 from agent_fabric.capture import Message, SessionMeta
 from agent_fabric.normalize import ERRORS, Action, events, shows_files
 from agent_fabric.pages import name_part, sessions_folder
 from agent_fabric.secretgate import redact
-from agent_fabric.snapshot import MAX_DIFF, Snapshot, added_lines, parse
+from agent_fabric.snapshot import MAX_DIFF, FileDiff, Snapshot, added_lines, parse
 
 SCHEMA = "fabric.digest/1"
 HARD_CAP = 200_000  # bytes; sections are cut to fit, the front matter never
@@ -217,22 +216,19 @@ def render(
     project: str,
     revision: int,
 ) -> str:
-    """The digest's Markdown: front matter, then §4.4's sections in order. Every text is redacted whole before a
-    section cuts it (a pasted block to its ends, an output to its tail), as a cut can hide what makes a secret
-    recognisable (§7); the writer redacts the whole digest again."""
-    said = [_redacted_message(message) for message in messages if not message.is_system]
-    found = [
-        dataclass_replace(event, actions=tuple(_redacted_action(action) for action in event.actions))
-        for event in events(meta, said)  # read from the tool inputs as written, which redacting could break
-    ]
+    """The digest's Markdown: front matter, then §4.4's sections in order. What a section shows is redacted whole
+    before the section cuts it (a pasted block to its ends, an output to its tail, a file's added lines to its
+    markers), as a cut can hide what makes a secret recognisable (§7); what it works out (a test run's counts, a
+    command's kind, an exit code) is read from the text as written. The writer redacts the whole digest again."""
+    said = [message for message in messages if not message.is_system]
+    found = events(meta, said)
     actions = [(event.ordinal, action) for event in found for action in event.actions]
     shells = [(ordinal, action) for ordinal, action in actions if action.kind == "shell"]
-    prompts = [message for message in said if message.role == "user"]
-    final = _final(said)
+    shown = [_redacted_message(message) for message in said]
+    prompts = [message for message in shown if message.role == "user"]
+    final = _final(shown)
     tests = [run for ordinal, action in shells if (run := test_run(ordinal, action)) is not None]
     first, last = (snapshots[0], snapshots[-1]) if snapshots else (None, None)
-    if last is not None and last.diff:  # whole, keeping its lines, before the changes and markers cut it
-        last = dataclass_replace(last, diff=redact(last.diff))
     stamps = sorted(_stamps(said))
     start = _utc(started(meta, messages))
     end = stamps[-1] if stamps else _utc(meta.ended_at)
@@ -269,7 +265,7 @@ def render(
         _Section(
             "Tests",
             (),
-            tuple(_test_line(found) for found in tests),
+            tuple(redact(_test_line(found)) for found in tests),
             "[… {n} earlier test runs cut: kb show {session}]",
         ),
         _errors(meta.id, actions),
@@ -277,7 +273,7 @@ def render(
         _Section(
             "Commits",
             (f"{last.commits_unlisted} earlier commits not shown.",) if last and last.commits_unlisted else (),
-            tuple(f"- {commit}" for commit in last.commits) if last else (),
+            tuple(f"- {redact(commit)}" for commit in last.commits) if last else (),  # each, not across them
             "[… {n} earlier commits cut]",
         ),
         _Section("Markers", (), tuple(_markers(last.diff)) if last else (), "[… {n} earlier markers cut]"),
@@ -364,11 +360,11 @@ def _fences(lines: list[str]) -> dict[int, int]:
 def _commands(session_id: str, shells: list[tuple[int, Action]]) -> _Section:
     rows = []
     for ordinal, action in shells:
-        command = action.command or action.input or ""
+        command = redact(action.command or action.input or "")  # whole, before the cut
         if len(command) > MAX_COMMAND:
             command = command[:MAX_COMMAND] + f"… (kb show {session_id}#{ordinal})"
         code = str(action.exit_code) if action.exit_code is not None else action.status or ""
-        error = _first_error(action.output) if action.failed else ""
+        error = redact(_first_error(action.output)) if action.failed else ""
         kind = "test" if test_run(ordinal, action) else command_kind(action.command)
         rows.append(f"| #{ordinal} | {_cell(command)} | {code} | {kind} | {_cell(error)} |")
     head = ("| # | command | exit | kind | first error line |", "|---|---|---|---|---|") if rows else ()
@@ -505,14 +501,15 @@ def _errors(session_id: str, actions: list[tuple[int, Action]]) -> _Section:
     entries = []
     kept = list(distinct.values())[-MAX_ERRORS:]
     for ordinal, action in kept:
-        what = action.command or action.tool
+        what = redact(action.command or action.tool)
         status = f"exit {action.exit_code}" if action.exit_code is not None else action.status or "failed"
-        lines = (action.output or "").rstrip("\n").split("\n")
+        # Whole, before its tail is kept: a key's lines stay lines, so the tail is the same lines' worth.
+        lines = redact(action.output or "").rstrip("\n").split("\n")
         tail = "\n".join(lines[-ERROR_TAIL:])
         cut = f"\n[… {len(lines) - ERROR_TAIL} lines before: kb show {session_id}#{ordinal}]" * (
             len(lines) > ERROR_TAIL
         )
-        first = _inline(_first_error(action.output))
+        first = _inline(redact(_first_error(action.output)))
         entry = f"- #{ordinal} {action.kind} `{_inline(what[:MAX_COMMAND])}` · {status}: {first}"
         entries.append(entry + cut + ("\n" + _fenced(tail) if tail else ""))
     head = (f"{len(distinct) - len(kept)} earlier errors not shown.",) if len(distinct) > len(kept) else ()
@@ -538,7 +535,7 @@ def _changes(first: Snapshot | None, last: Snapshot | None) -> _Section:
     lines = last.diff.rstrip("\n").split("\n") if last.diff else []
     entries: tuple[str, ...] = ()
     if lines:
-        shown = "\n".join(lines[:DIFF_LINES])
+        shown = _redacted_by_file("\n".join(lines[:DIFF_LINES]))  # cut at its head: a key shown has its BEGIN
         more = len(lines) - DIFF_LINES
         # Past MAX_DIFF git was stopped, so what's beyond is unknown, and needn't be lines.
         past = f"the rest past its first {MAX_DIFF:,} bytes" if last.diff_cut else ""
@@ -550,10 +547,25 @@ def _changes(first: Snapshot | None, last: Snapshot | None) -> _Section:
     return _Section("Changes", tuple(head), entries, "[the diff cut to fit the digest]")
 
 
+def _redacted_by_file(diff: str) -> str:
+    """A diff redacted one file at a time, so that a key's BEGIN with no END in one file takes none of the next."""
+    return "".join(redact(part) for part in re.split(r"(?m)^(?=diff --git )", diff))
+
+
+def _added_redacted(found: FileDiff) -> list[tuple[int, str]]:
+    """A file's added lines with their numbers, redacted together, so that a key's payload line is redacted with its
+    BEGIN line rather than alone: a key keeps its count of lines, so each line keeps its number."""
+    added = list(added_lines(found))
+    redacted = redact("\n".join(text for _, text in added)).split("\n")
+    if len(redacted) != len(added):  # no pattern spans lines but a key's, which keeps their count: not expected
+        redacted = [redact(text) for _, text in added]
+    return [(line, text) for (line, _), text in zip(added, redacted, strict=True)]
+
+
 def _markers(diff: str) -> Iterable[str]:
     """TODO/FIXME/HACK, skipped tests and lint suppressions on lines the diff adds."""
     for found in parse(diff):
-        for line, added in added_lines(found):
+        for line, added in _added_redacted(found):
             for kind, pattern in MARKERS:
                 if pattern.search(added):
                     shown = added.strip()[:MAX_MARKER]
@@ -618,13 +630,6 @@ def _redacted_message(message: Message) -> Message:
     `events` reads commands, exit codes and JSON from: a key with no END line would take what follows it."""
     return message.model_copy(
         update={"content": _redact(message.content), "thinking_text": _redact(message.thinking_text)}
-    )
-
-
-def _redacted_action(action: Action) -> Action:
-    """An action's input, command and output redacted whole, once `events` has read them."""
-    return dataclass_replace(
-        action, input=_redact(action.input), command=_redact(action.command), output=_redact(action.output)
     )
 
 

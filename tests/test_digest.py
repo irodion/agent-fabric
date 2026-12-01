@@ -148,6 +148,20 @@ def test_an_unended_key_in_an_output_keeps_the_exit_code_after_it() -> None:
         assert line not in text
 
 
+def test_a_test_run_after_an_unended_key_keeps_its_counts() -> None:
+    """Its counts are read from the output as written; only what the digest shows is redacted."""
+    output = f"Exit code 1\n-----BEGIN RSA PRIVATE KEY-----\n{PAYLOAD}\nE AssertionError\n" + (
+        "=========== 1 failed, 3 passed in 0.12s ==========="
+    )
+
+    text = digest([bash(4, "uv run pytest", output)])
+
+    assert "pytest: failed (3 passed, 1 failed, 0 skipped)" in section(text, "Tests")
+    assert 'last_tests: "failed"' in text
+    for line in PAYLOAD.split("\n"):
+        assert line not in text
+
+
 def test_a_fenced_block_with_blank_lines_is_one_pasted_block() -> None:
     code = "```\n" + "\n\n".join(f"x{i}" for i in range(30)) + "\n```"
     text = section(digest([message(0, "user", code)]), "Prompts")
@@ -550,6 +564,30 @@ def test_a_key_line_a_marker_matches_is_redacted_with_its_key(repo: Path) -> Non
     text = digest([message(0, "user", "go")], [snap])
 
     assert payload not in text
+
+
+def test_a_marker_after_a_key_keeps_its_line_number(repo: Path) -> None:
+    (repo / "k.py").write_text(f"{KEY}\nx = 1\n# TODO fix\n")
+    git(repo, "add", "k.py")
+    snap = take(repo, T0, T0)
+    assert snap is not None
+
+    markers = section(digest([message(0, "user", "go")], [snap]), "Markers")
+
+    assert markers == "- todo · `k.py:6` · `# TODO fix`\n"
+
+
+def test_a_keys_begin_with_no_end_in_one_file_takes_nothing_of_the_next(repo: Path) -> None:
+    kind = "PRIVATE KEY"  # built from parts, as gitleaks reads the two lines together as a key in this file
+    (repo / "a.py").write_text(f'HEADER = "-----BEGIN {kind}-----"\n')
+    (repo / "b.py").write_text(f'# TODO b\nEND = "-----END {kind}-----"\n# FIXME later\n')
+    git(repo, "add", "a.py", "b.py")
+    snap = take(repo, T0, T0)
+    assert snap is not None
+
+    markers = section(digest([message(0, "user", "go")], [snap]), "Markers")
+
+    assert markers == "- todo · `b.py:1` · `# TODO b`\n- todo · `b.py:3` · `# FIXME later`\n"
 
 
 def test_a_path_git_would_quote_comes_out_as_it_is(repo: Path) -> None:

@@ -48,10 +48,11 @@
     let ok = false;
     try {
       const answer = await fetch(location.href, { headers: { Accept: "text/html" } });
-      if (answer.ok) {
-        const read = new DOMParser().parseFromString(await answer.text(), "text/html");
+      const read = answer.ok && new DOMParser().parseFromString(await answer.text(), "text/html");
+      const fresh = read && read.getElementById("panel"); // a page without one, as mid-restart, is a failed read
+      if (fresh) {
         const kept = keep();
-        document.getElementById("panel").replaceWith(read.getElementById("panel"));
+        document.getElementById("panel").replaceWith(fresh);
         restore(kept);
         pin();
         ok = true;
