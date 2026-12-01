@@ -1,6 +1,32 @@
-// kb panel: on each change to state.db, read this page again and put its new contents in place.
+// kb panel: on each change to state.db, read this page again and put its new contents in place, keeping the
+// session shown, where each part was scrolled to and which draft sections were open.
 "use strict";
 (() => {
+  // The page shows the latest live session when none is named: name it, so a refresh doesn't move to another.
+  const shown = document.getElementById("detail")?.dataset.session;
+  if (shown && !new URLSearchParams(location.search).has("s")) {
+    history.replaceState(null, "", `/?s=${encodeURIComponent(shown)}`);
+  }
+  const keep = () => ({
+    feed: document.querySelector("#feed .strip")?.scrollLeft ?? 0,
+    sections: new Map(
+      [...document.querySelectorAll("#draft details")].map((d) => [
+        d.querySelector("summary").textContent,
+        { open: d.open, top: d.querySelector("pre")?.scrollTop ?? 0 },
+      ]),
+    ),
+  });
+  const restore = (kept) => {
+    const strip = document.querySelector("#feed .strip");
+    if (strip) strip.scrollLeft = kept.feed;
+    for (const d of document.querySelectorAll("#draft details")) {
+      const was = kept.sections.get(d.querySelector("summary").textContent);
+      if (!was) continue;
+      d.open = was.open;
+      const pre = d.querySelector("pre");
+      if (pre) pre.scrollTop = was.top;
+    }
+  };
   let reading = false;
   let again = false;
   const refresh = async () => {
@@ -13,12 +39,9 @@
       const answer = await fetch(location.href, { headers: { Accept: "text/html" } });
       if (answer.ok) {
         const read = new DOMParser().parseFromString(await answer.text(), "text/html");
-        const open = new Set([...document.querySelectorAll("#draft details:not([open]) summary")].map((s) => s.textContent));
+        const kept = keep();
         document.getElementById("panel").replaceWith(read.getElementById("panel"));
-        // keep the draft sections the reader folded away folded
-        for (const summary of document.querySelectorAll("#draft details summary")) {
-          if (open.has(summary.textContent)) summary.parentElement.open = false;
-        }
+        restore(kept);
       }
     } finally {
       reading = false;
@@ -28,5 +51,8 @@
       }
     }
   };
-  new EventSource("/events").addEventListener("change", refresh);
+  const events = new EventSource("/events");
+  events.addEventListener("change", refresh);
+  // On connecting, and on connecting again after the panel restarted: what changed meanwhile wasn't sent.
+  events.addEventListener("ready", refresh);
 })();

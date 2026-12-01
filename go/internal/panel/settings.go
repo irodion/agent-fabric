@@ -76,7 +76,8 @@ func checkListen(listen string) error {
 	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
 		return fmt.Errorf("not an IP address: %q", host)
 	}
-	if number, err := strconv.Atoi(port); err != nil || number < 0 || number > 65535 {
+	digits := port != "" && strings.Trim(port, "0123456789") == "" // not a sign, which Atoi takes and kb doctor not
+	if number, err := strconv.Atoi(port); !digits || err != nil || number > 65535 {
 		return fmt.Errorf("not a port: %q", port)
 	}
 	return nil
