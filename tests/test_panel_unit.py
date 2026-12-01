@@ -50,10 +50,15 @@ def config(kb: Kb) -> Path:
 
 
 def test_no_panel_until_a_project_is_allowed(lab: Lab) -> None:
+    allowed = config(lab.kb).read_text()
     config(lab.kb).write_text("")
 
     assert rows(lab.kb, "--fix") == []
     assert not the_unit(lab.kb).exists()
+
+    config(lab.kb).write_text(allowed)
+
+    assert rows(lab.kb, "--fix") == [("fixed", RUNNING)]
 
 
 def test_doctor_reports_a_missing_panel_and_fix_installs_and_starts_it(lab: Lab) -> None:
