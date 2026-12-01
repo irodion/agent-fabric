@@ -304,8 +304,8 @@ class Digester:
     def _draft(self, session_id: str, ended: datetime) -> None:
         """The draft digest at the turn end at `ended`, for the panel (§4.3): only while the session is active, so a
         backlog read on fabricd's first start doesn't render one beside each digest, and not for a headless run, which
-        the panel doesn't list. Local only, so redacted as a local one is, each line whole before it's cut, as a cut
-        can hide what makes a secret recognisable."""
+        the panel doesn't list. Local only, so redacted as a local digest is: its text after the renderer's cuts, with
+        their known gap (§4.5); the goal and the test line whole before their own cut."""
         session, row = self._tracker.session(session_id), self._row(session_id)
         feed = self._feeds.get(session.feed) if session else None
         if session is None or row is None or feed is None or session.state != "active" or session.headless:
