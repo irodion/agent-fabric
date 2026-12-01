@@ -83,7 +83,9 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		events(w, r, store, ending)
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		version := store.version() // before the read: a change during it is then a change since
 		view, err := store.View(r.URL.Query().Get("s"), time.Now())
+		view.Version = version.String()
 		if err != nil {
 			http.Error(w, "kb panel: can't read state.db: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -109,9 +111,7 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		case errors.Is(err, ErrNoLoop):
 			http.Error(w, "kb panel: no such loop", http.StatusNotFound)
 			return
-		case errors.Is(err, ErrNotOpen):
-			http.Error(w, "kb panel: "+err.Error(), http.StatusConflict)
-			return
+		case errors.Is(err, ErrNotOpen): // a second click, or a page read before it closed: back to the page as it is
 		case err != nil:
 			http.Error(w, "kb panel: can't write state.db: "+err.Error(), http.StatusInternalServerError)
 			return

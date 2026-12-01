@@ -1049,12 +1049,12 @@ changes on disk, polled every half second.
   it shows the draft cut at its `## ` headings, each part as plain text. The goal and the test line are redacted
   whole, then cut to 200 characters. A session first seen already idle, as on fabricd's first start, gets none, so a
   backlog renders no draft beside each digest, and so does a headless run, which the panel doesn't list. A draft
-  goes a day after its turn end, as the panel lists only the last day's sessions. A draft keeps its turn end's
-  time, by which the feed puts its summary on that turn end alone. The tracker indexes `changes` by session for the
-  panel's reads.
+  goes once its session has had no change for a day, as the panel lists only the last day's sessions. A draft keeps
+  its turn end's time, by which the feed puts its summary on that turn end alone. `changes` and `flags` have
+  indexes for the panel's reads, so the feed reads its newest rows without sorting the history.
 - **Dismissing.** The panel dismisses only a loop that's still open: a page read before a claim's loop closed would
-  otherwise turn a closed claim, which its next false claim reopens, into a dismissed one, which nothing does.
-  `kb loop close` dismisses a loop in any state.
+  otherwise turn a closed claim, which its next false claim reopens, into a dismissed one, which nothing does; a
+  dismiss of one no longer open returns to the page as it is. `kb loop close` dismisses a loop in any state.
 - **Where it listens.** `[panel] listen`, an IP address and a port, `127.0.0.1:8090` by default; a wildcard or a
   name stops it with exit 2, which `kb doctor` reports, as one serves every network the machine is on and the other
   whatever it resolves to. Each request must name a host the panel answers to: its address, `localhost` on

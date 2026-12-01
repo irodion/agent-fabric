@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS flags (
     UNIQUE (session_id, rule, subject, once)  -- a session's diff shows a marker at each turn end: kept once
 );
 CREATE INDEX IF NOT EXISTS flags_by_key ON flags (workspace, project, rule, subject);  -- a loop's evidence
+CREATE INDEX IF NOT EXISTS flags_by_time ON flags (at, id);  -- the panel's feed, newest first (§4.8)
 CREATE TABLE IF NOT EXISTS loops (
     id INTEGER PRIMARY KEY,
     workspace TEXT NOT NULL,

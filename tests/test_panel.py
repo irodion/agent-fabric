@@ -5,13 +5,14 @@ session's loops, flags and draft beside them."""
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -212,16 +213,40 @@ def test_dismissing_a_loop_closes_it_and_takes_it_off_the_page(lab: Lab, panel: 
     assert "test-disabled" not in panel.page("s2")["carried"]
 
 
-def test_a_loop_no_longer_open_isnt_dismissed_again(lab: Lab, panel: Panel) -> None:
-    """As from a page read before the loop closed: a claim closed by passing tests must stay closed, not dismissed."""
+def test_dismissing_a_loop_again_returns_to_the_page(lab: Lab, panel: Panel) -> None:
+    """A second click, or the browser sending the form again."""
     a_skip_then_a_todo(lab)
     assert panel.dismiss(1).status_code == 303
     before = loops(lab)
 
     done = panel.dismiss(1)
 
-    assert done.status_code == 409
+    assert done.status_code == 303
+    assert done.headers["Location"] == "/?s=s2"
     assert loops(lab) == before
+
+
+PYTEST_PASSED = "....\n=========== 4 passed in 0.12s ===========\n"
+
+
+def test_a_claim_closed_by_passing_tests_stays_closed_when_dismissed(lab: Lab, panel: Panel) -> None:
+    """As from a page read before it closed: a closed claim reopens on its session's next false claim, which a
+    dismissed one never would."""
+    a_failing_test_run(lab, "s1", T0)  # claims "All tests pass." after a failing run
+    lab.source.say("s1", "user", "fix it then", T0 + 10 * SECOND)  # a prompt after it makes it the turn's claim
+    call = shell(PYTEST_PASSED, "completed") | {"input_json": json.dumps({"command": "uv run pytest"})}
+    lab.source.say("s1", "assistant", None, T0 + 11 * SECOND, tool_calls=[call])
+    lab.source.say("s1", "assistant", "Fixed.", T0 + 12 * SECOND)
+    lab.step(T0 + 13 * SECOND)
+    lab.step(T0 + 20 * SECOND)
+    [claim] = [line for line in loops(lab) if "claimed-success" in line]
+    assert "  closed  " in claim
+    loop = int(claim.split()[0].removeprefix("L"))
+
+    done = panel.dismiss(loop)
+
+    assert done.status_code == 303
+    assert [line for line in loops(lab) if "claimed-success" in line] == [claim]
 
 
 @pytest.mark.parametrize("origin", ["http://evil.example", "null", ""])
@@ -343,6 +368,42 @@ def test_the_page_hears_of_each_change_to_state_db(lab: Lab, panel: Panel) -> No
         lab.step(T0 + 10 * SECOND)  # its turn ends: the tracker and digester write
 
         assert next_event(lines) == "event: change"
+
+
+def test_a_change_since_the_page_was_read_comes_when_its_stream_connects(lab: Lab, panel: Panel) -> None:
+    """As a page whose stream connects late, or again after the panel restarted, would miss it."""
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    read = re.search(r'data-version="([^"]+)"', panel.html())
+    assert read is not None
+    lab.step(T0 + 10 * SECOND)  # its turn ends
+    now = re.search(r'data-version="([^"]+)"', panel.html())
+    assert now is not None
+    assert now[1] != read[1]
+
+    with httpx.stream("GET", f"{panel.origin}/events", params={"since": read[1]}, timeout=10) as stream:
+        lines = stream.iter_lines()
+        assert next_event(lines) == "event: ready"
+        assert next_event(lines) == "event: change"
+    with httpx.stream("GET", f"{panel.origin}/events", params={"since": now[1]}, timeout=2) as stream:
+        lines = stream.iter_lines()
+        assert next_event(lines) == "event: ready"
+        with pytest.raises(httpx.ReadTimeout):
+            next_event(lines)
+
+
+def test_a_draft_stays_while_its_session_is_listed_and_goes_a_day_later(lab: Lab, panel: Panel) -> None:
+    a_failing_test_run(lab, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)  # its turn ends: a draft
+    lab.step(LATER)  # it finalizes, its last change
+    lab.step(T0 + timedelta(days=1, minutes=10))  # a day after its turn end, not after its last change
+
+    assert "Add retries" in panel.page("s1")["goal"]
+
+    lab.step(LATER + timedelta(days=1, minutes=1))
+
+    assert "No draft" in panel.page("s1")["draft"]
 
 
 def test_an_open_event_stream_doesnt_hold_up_a_stop(lab: Lab, panel: Panel) -> None:

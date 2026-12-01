@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS changes (
     at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS changes_by_session ON changes (session_id, kind);  -- the panel's per session (§4.8)
+CREATE INDEX IF NOT EXISTS changes_by_kind ON changes (kind, at, id);  -- and its feed's turn ends, newest first
 """
 
 
