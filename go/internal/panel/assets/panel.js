@@ -4,13 +4,10 @@
 (() => {
   // The page shows the latest live session when none is named: name it, so a refresh doesn't move to another, also
   // once one first shows on a page opened before any did.
-  // A dismiss's note (`kept`) is shown once: the next refresh reads the page without it.
   const pin = () => {
     const shown = document.getElementById("detail")?.dataset.session;
-    const asked = new URLSearchParams(location.search);
-    const s = asked.get("s") || shown;
-    if (s && (s !== asked.get("s") || asked.has("kept"))) {
-      history.replaceState(null, "", `/?s=${encodeURIComponent(s)}`);
+    if (shown && !new URLSearchParams(location.search).get("s")) {
+      history.replaceState(null, "", `/?s=${encodeURIComponent(shown)}`);
     }
   };
   pin();
