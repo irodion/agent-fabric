@@ -73,5 +73,8 @@
   // connected or while the panel restarted, still comes as a `change`.
   const version = document.getElementById("panel").dataset.version;
   const events = new EventSource(`/events?since=${encodeURIComponent(version)}`);
-  events.addEventListener("change", refresh);
+  events.addEventListener("change", () => {
+    failed = 0; // a new change gets its own retries, though the last one's ran out
+    refresh();
+  });
 })();

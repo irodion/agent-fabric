@@ -131,6 +131,23 @@ def test_a_key_in_a_failed_commands_output_is_redacted_whole_before_its_tail_is_
         assert line not in text
 
 
+def test_an_unended_key_in_an_output_keeps_the_exit_code_after_it() -> None:
+    """Redacted before the normalizer read it, the key's pattern would run to the end and take `EXIT:1` (Bugbot)."""
+    call = {
+        "tool_name": "bash",
+        "category": "Bash",
+        "input_json": json.dumps({"command": "cat id_rsa; echo EXIT:$?"}),
+        "result_content": f"-----BEGIN RSA PRIVATE KEY-----\n{PAYLOAD}\nEXIT:1",
+        "result_events": [{"status": "completed"}],
+    }
+
+    text = digest([message(4, "assistant", None, tool_calls=[call])])
+
+    assert "| #4 | cat id_rsa; echo EXIT:$? | 1 |" in section(text, "Commands")
+    for line in PAYLOAD.split("\n"):
+        assert line not in text
+
+
 def test_a_fenced_block_with_blank_lines_is_one_pasted_block() -> None:
     code = "```\n" + "\n\n".join(f"x{i}" for i in range(30)) + "\n```"
     text = section(digest([message(0, "user", code)]), "Prompts")
@@ -520,6 +537,19 @@ def test_an_added_line_that_looks_like_a_file_header_is_still_a_line(repo: Path)
     assert snap is not None
     markers = section(digest([message(0, "user", "go")], [snap]), "Markers")
     assert markers == "- todo · `app.py:2` · `++ TODO fix`\n- todo · `app.py:3` · `y = 2  # FIXME`\n"
+
+
+def test_a_key_line_a_marker_matches_is_redacted_with_its_key(repo: Path) -> None:
+    """Redacted alone, the marked line would keep a payload its BEGIN line no longer stands above (CodeRabbit)."""
+    payload = "TODO+3kq9VbX2mR8sT4wY7zA1cD5fG6hJ0lN"
+    (repo / "id_rsa").write_text(f"-----BEGIN RSA PRIVATE KEY-----\n{payload}\n-----END RSA PRIVATE KEY-----\n")
+    git(repo, "add", "id_rsa")  # in the diff, not only named as untracked
+    snap = take(repo, T0, T0)
+    assert snap is not None
+
+    text = digest([message(0, "user", "go")], [snap])
+
+    assert payload not in text
 
 
 def test_a_path_git_would_quote_comes_out_as_it_is(repo: Path) -> None:
