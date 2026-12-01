@@ -33,12 +33,19 @@
   };
   let reading = false;
   let again = false;
+  // A read that fails, as while state.db is locked or the panel restarts, is tried again a few times, further apart
+  // each time: no further `change` comes for a database that doesn't change again. The page stays as it was meanwhile.
+  const retries = [1000, 2000, 4000, 8000];
+  let failed = 0;
+  let retry = null;
   const refresh = async () => {
     if (reading) {
       again = true;
       return;
     }
     reading = true;
+    clearTimeout(retry);
+    let ok = false;
     try {
       const answer = await fetch(location.href, { headers: { Accept: "text/html" } });
       if (answer.ok) {
@@ -47,12 +54,18 @@
         document.getElementById("panel").replaceWith(read.getElementById("panel"));
         restore(kept);
         pin();
+        ok = true;
       }
+    } catch {
+      // the network or the panel itself: as for a failed answer
     } finally {
       reading = false;
+      failed = ok ? 0 : failed + 1;
       if (again) {
         again = false;
         refresh();
+      } else if (!ok && failed <= retries.length) {
+        retry = setTimeout(refresh, retries[failed - 1]);
       }
     }
   };

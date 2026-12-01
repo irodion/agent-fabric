@@ -114,6 +114,23 @@ def test_the_unit_keeps_moved_folders(lab: Lab, tmp_path: Path) -> None:
     assert f'ExecStart="{tmp_path}/data 100%%/uv/tools/agent-fabric/bin/fabricd"\n' in text
 
 
+def test_an_old_unit_systemd_cant_say_is_off_isnt_rewritten_or_restarted(lab: Lab) -> None:
+    """The user may have turned it off: restarted, it would run."""
+    lab.kb("doctor", "--fix")
+    state(lab.kb, "enabled", "disabled")
+    old = the_unit(lab.kb).read_text().replace("KillMode=mixed\n", "")
+    the_unit(lab.kb).write_text(old)
+    state(lab.kb, "cannot-show")
+    before = len(calls(lab.kb))
+
+    [(status, detail)] = rows(lab.kb, "--fix")
+
+    assert status == "problem"
+    assert "can't be asked" in detail
+    assert the_unit(lab.kb).read_text() == old
+    assert [call for call in calls(lab.kb)[before:] if "enable" in call or "restart" in call] == []
+
+
 def test_an_old_unit_is_outdated_and_fix_rewrites_and_restarts_it(lab: Lab) -> None:
     lab.kb("doctor", "--fix")
     written = the_unit(lab.kb).read_text()

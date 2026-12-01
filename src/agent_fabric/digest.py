@@ -204,7 +204,7 @@ def summary(meta: SessionMeta, messages: Sequence[Message]) -> Summary:
     shells = [(event.ordinal, action) for event in events(meta, said) for action in event.actions]
     tests = [run for ordinal, action in shells if action.kind == "shell" and (run := test_run(ordinal, action))]
     line = _test_line(tests[-1]).removeprefix("- ") if tests else ""
-    return Summary(prompt.strip().split("\n", 1)[0], line)
+    return Summary(_clean(prompt.strip().split("\n", 1)[0]), _clean(line))  # as render's: SQLite takes only UTF-8
 
 
 def render(

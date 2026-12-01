@@ -239,7 +239,12 @@ def _write(service: Service, command: str, env: Mapping[str, str], *, installed:
     the new unit is the one that runs, unless the user turned it off."""
     path = _unit_path(service, env)
     shown = tilde(path, env)
-    off = _off(service, asked) if installed and (asked := _ask(service, command, env)) else None
+    asked = _ask(service, command, env) if installed else None
+    if installed and asked is None:  # whether the user turned it off is unknown: restarted, it would run
+        detail = "outdated, and systemd can't be asked now whether it's on, so kb leaves it as it is"
+        step = "Run kb doctor --fix again where systemctl --user answers, as outside an agent's sandbox"
+        return Row("problem", service.check, shown, detail, step=step)
+    off = _off(service, asked) if asked else None
     temporary = path.with_name(f".{service.name}.kb-new")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

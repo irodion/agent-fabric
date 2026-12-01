@@ -88,6 +88,7 @@ case "$*" in
     mkdir -p "$state"
     case "$*" in
       "--user show --property=UnitFileState,ActiveState,Result,ExecMainCode,ExecMainStatus,NeedDaemonReload "*)
+        [ -e "$state/cannot-show" ] && { echo 'Timeout' >&2; exit 1; }
         enabled=$(cat "$state/enabled" 2>/dev/null)
         active=inactive
         [ "$enabled" = enabled ] && [ ! -e "$state/stopped" ] && active=active

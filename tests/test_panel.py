@@ -526,6 +526,16 @@ def test_a_secret_across_the_goals_cut_is_redacted_whole(lab: Lab, panel: Panel)
     assert goal == "x" * 185 + " [redacted]"
 
 
+def test_a_lone_surrogate_in_the_goal_keeps_its_draft(lab: Lab, panel: Panel) -> None:
+    """Half an emoji an agent cut by UTF-16 length, which UTF-8, and so SQLite, can't hold."""
+    lab.source.say("s1", "user", "Fix the parser \ud83d", T0)
+    lab.source.say("s1", "assistant", "Done.", T0 + SECOND)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    assert panel.page("s1")["goal"].startswith("Fix the parser �")  # as the digest's own text cleans it
+
+
 def test_a_headless_run_gets_no_draft(lab: Lab, panel: Panel) -> None:
     lab.source.add("h1", cwd=str(lab.repo), entrypoint="sdk-cli")
     a_failing_test_run(lab, "h1", T0)
