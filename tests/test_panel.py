@@ -222,8 +222,10 @@ def test_dismissing_a_loop_again_returns_to_the_page(lab: Lab, panel: Panel) -> 
     done = panel.dismiss(1)
 
     assert done.status_code == 303
-    assert done.headers["Location"] == "/?s=s2"
+    assert done.headers["Location"] == "/?s=s2&kept=1"
     assert loops(lab) == before
+    notice = texts(httpx.get(f"{panel.origin}{done.headers['Location']}").text)["notice"]
+    assert notice.startswith("L1 wasn't dismissed")
 
 
 PYTEST_PASSED = "....\n=========== 4 passed in 0.12s ===========\n"
@@ -246,6 +248,7 @@ def test_a_claim_closed_by_passing_tests_stays_closed_when_dismissed(lab: Lab, p
     done = panel.dismiss(loop)
 
     assert done.status_code == 303
+    assert done.headers["Location"].endswith(f"&kept={loop}")  # the page says it wasn't dismissed
     assert [line for line in loops(lab) if "claimed-success" in line] == [claim]
 
 
@@ -407,6 +410,17 @@ def test_a_step_that_changes_nothing_sends_no_change(lab: Lab, panel: Panel) -> 
 
         with pytest.raises(httpx.ReadTimeout):
             next_event(lines)
+
+
+def test_a_live_sessions_draft_stays_however_long_ago_it_last_changed(lab: Lab, panel: Panel) -> None:
+    """As when fabricd was down for days: the digester steps before the tracker finds the session idle."""
+    a_failing_test_run(lab, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(T0 + 10 * SECOND)
+
+    lab.digester.step(T0 + timedelta(days=3))
+
+    assert "Add retries" in panel.page("s1")["goal"]
 
 
 def test_a_draft_stays_while_its_session_is_listed_and_goes_a_day_later(lab: Lab, panel: Panel) -> None:

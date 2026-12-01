@@ -20,6 +20,7 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kb panel</title><link rel="stylesheet" href="/panel.css"><script src="/panel.js" defer></script></head>
 <body><div id="panel" data-version="{{.Version}}">
+{{- if .Kept}}<p id="notice" role="status">L{{.Kept}} wasn't dismissed: it had already closed or been dismissed, so it stays as it was.</p>{{end}}
 <section id="feed" aria-label="Feed"><h2>Feed, newest first</h2><div class="strip">
 {{- range .Feed}}<a class="card" href="/?s={{.Session}}"><span class="sub">{{ago $.Now .At}}</span>
 {{- if .TurnEnd}}<span class="what"><span class="mark turn"></span> Turn end</span><span class="text">{{.Goal}}</span>{{if .Tests}}<span class="text mono">{{.Tests}}</span>{{end}}

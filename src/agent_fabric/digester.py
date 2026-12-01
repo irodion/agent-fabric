@@ -326,14 +326,18 @@ class Digester:
             )
 
     def _prune(self, now: datetime) -> None:
-        """The drafts of sessions with no change for a day go, as the panel lists only the last day's sessions."""
+        """The drafts of finished sessions with no change for a day go, as the panel lists only the last day's
+        finished sessions, and every active one. Read first, so a step with none to prune takes no write lock."""
         cutoff = (now - DRAFTS_KEPT).isoformat()
+        stale = (
+            "FROM drafts WHERE at < ? "
+            "AND NOT EXISTS (SELECT 1 FROM changes c WHERE c.session_id = drafts.session_id AND c.at >= ?) "
+            "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = drafts.session_id AND s.state = 'active')"
+        )
+        if self._db.execute(f"SELECT 1 {stale} LIMIT 1", (cutoff, cutoff)).fetchone() is None:
+            return
         with self._db:
-            self._db.execute(
-                "DELETE FROM drafts WHERE at < ? AND NOT EXISTS "
-                "(SELECT 1 FROM changes c WHERE c.session_id = drafts.session_id AND c.at >= ?)",
-                (cutoff, cutoff),
-            )
+            self._db.execute(f"DELETE {stale}", (cutoff, cutoff))
 
     def _failed(self, row: sqlite3.Row, now: datetime, error: Exception) -> None:
         reason = f"{type(error).__name__}: {error}"
