@@ -1046,8 +1046,15 @@ changes on disk, polled every half second.
 - **Drafts.** At each turn end of a session still active, the digester renders the digest as it would be written
   then, redacts it as a local digest is, and keeps it in `state.db`'s `drafts` with its goal (the first prompt's
   first line) and its last test run's line, which the feed and the draft's header show. The panel parses no Markdown:
-  it shows the draft cut at its `## ` headings, each part as plain text. A session first seen already idle, as on
-  fabricd's first start, gets none, so a backlog renders no draft beside each digest.
+  it shows the draft cut at its `## ` headings, each part as plain text. The goal and the test line are redacted
+  whole, then cut to 200 characters. A session first seen already idle, as on fabricd's first start, gets none, so a
+  backlog renders no draft beside each digest, and so does a headless run, which the panel doesn't list. A draft
+  goes a day after its turn end, as the panel lists only the last day's sessions. A draft keeps its turn end's
+  time, by which the feed puts its summary on that turn end alone. The tracker indexes `changes` by session for the
+  panel's reads.
+- **Dismissing.** The panel dismisses only a loop that's still open: a page read before a claim's loop closed would
+  otherwise turn a closed claim, which its next false claim reopens, into a dismissed one, which nothing does.
+  `kb loop close` dismisses a loop in any state.
 - **Where it listens.** `[panel] listen`, an IP address and a port, `127.0.0.1:8090` by default; a wildcard or a
   name stops it with exit 2, which `kb doctor` reports, as one serves every network the machine is on and the other
   whatever it resolves to. Each request must name a host the panel answers to: its address, `localhost` on
@@ -1057,6 +1064,8 @@ changes on disk, polled every half second.
   loopback there's no login: anyone who reaches the address reads the panel (§7).
 - **Untrusted text.** Everything on the page is escaped, and a Content-Security-Policy lets it run only its own
   script and style. It sets no `frame-ancestors`, as VS Code's Simple Browser shows a page in a frame.
+- **Not built yet.** The notices §4.5 and §8 promise, "capture offline" while agentsview is down and one for a
+  digest gitleaks quarantined, and the SLM's bullets (phase 2): the panel shows rules only.
 
 ### 4.9 Query: `kb` CLI and MCP
 
