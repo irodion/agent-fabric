@@ -391,7 +391,8 @@ def test_a_turn_end_leaves_a_redacted_draft_with_its_goal_and_last_test_run(lab:
 
 
 def test_a_secret_across_the_goals_cut_is_redacted_whole(lab: Lab, panel: Panel) -> None:
-    lab.source.say("s1", "user", "x" * 190 + f" token={TOKEN}", T0)
+    """Cut first, the token would leave `ghp_` and a few characters, which no pattern knows."""
+    lab.source.say("s1", "user", "x" * 185 + f" {TOKEN}", T0)
     lab.source.say("s1", "assistant", "Done.", T0 + SECOND)
     lab.step(T0 + 3 * SECOND)
     lab.step(T0 + 10 * SECOND)
@@ -399,7 +400,7 @@ def test_a_secret_across_the_goals_cut_is_redacted_whole(lab: Lab, panel: Panel)
     goal = panel.page("s1")["goal"]
 
     assert "ghp_" not in goal
-    assert goal.startswith("x" * 190)
+    assert goal == "x" * 185 + " [redacted]"
 
 
 def test_a_headless_run_gets_no_draft(lab: Lab, panel: Panel) -> None:

@@ -171,11 +171,9 @@ const feedSize = 40
 func feed(db *sql.DB, has map[string]bool) ([]Event, error) {
 	// Each part's newest first, then merged: the work stays the feed's size however long the history is.
 	summary, drafts := `'', ''`, ""
-	if has["drafts"] { // a session's latest turn end has its draft's summary
-		summary = `CASE WHEN c.id = (SELECT MAX(id) FROM changes WHERE session_id = c.session_id AND kind = 'turn_end')
-			THEN d.goal END, CASE WHEN c.id = (SELECT MAX(id) FROM changes WHERE session_id = c.session_id
-			AND kind = 'turn_end') THEN d.tests END`
-		drafts = ` LEFT JOIN drafts d ON d.session_id = c.session_id`
+	if has["drafts"] { // the turn end whose draft the session keeps has its summary: the latest one written
+		summary = `d.goal, d.tests`
+		drafts = ` LEFT JOIN drafts d ON d.session_id = c.session_id AND d.at = c.at`
 	}
 	query := `SELECT c.at, 0, c.id, c.session_id, c.agent, c.project, '', '', 0, ` + summary + `
 		FROM (SELECT c.id, c.at, c.session_id, s.agent, s.project FROM changes c JOIN sessions s ON s.id = c.session_id

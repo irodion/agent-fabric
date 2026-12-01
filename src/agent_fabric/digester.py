@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS digests (
 );
 CREATE TABLE IF NOT EXISTS drafts (  -- the panel's, never committed (§4.3, §4.8)
     session_id TEXT PRIMARY KEY,
-    at TEXT NOT NULL,             -- in UTC: the turn end it was rendered at
+    at TEXT NOT NULL,             -- the turn end it was rendered at: its change's `at`, as the tracker wrote it
     goal TEXT NOT NULL,           -- its summary, redacted like its text: the first prompt's first line
     tests TEXT NOT NULL,          -- and the last test run's line, '' with none
     text TEXT NOT NULL            -- the digest as it would be written now, redacted
@@ -310,13 +310,12 @@ class Digester:
         meta, messages = _transcript(feed, session, row)
         text = digest.render(meta, messages, _snapshots(row), project=session.project, revision=session.finalizations)
         summary = digest.summary(meta, messages)
-        ended = ended.astimezone(UTC)
         with self._db:
             self._db.execute(
                 "INSERT OR REPLACE INTO drafts (session_id, at, goal, tests, text) VALUES (?, ?, ?, ?, ?)",
                 (
                     session_id,
-                    ended.isoformat(),
+                    ended.isoformat(),  # its turn end's own text, which the panel joins it to that turn end by
                     redact(summary.goal)[:SUMMARY_LINE],
                     redact(summary.tests)[:SUMMARY_LINE],
                     redact(text),
