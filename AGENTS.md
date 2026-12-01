@@ -9,8 +9,10 @@ capture, is built too, with Copilot CLI's and Cursor CLI's own readers, the norm
 `fabricd`, which runs the last two. The observer's rules run in the digester and keep open loops in `state.db`, with
 `kb loops` and `kb loop close`. `kb mcp`, in Go, serves `list_notes`, `get_page`, `search`, `list_sessions`,
 `catchup` and `open_loops`, with `kb show`, `kb search`, `kb sessions`, `kb catchup` and `kb reindex` as their twins.
-`kb hook` is in Go too, the Go port's first step (§6).
-The rest of the design, including fabricd's panel and the other `kb` commands, is still a plan (§9 has the phases).
+`kb hook` is in Go too, the Go port's first step (§6). The live panel, `kb panel`, is in Go as well, with rules only:
+its own process and unit, over fabricd's `state.db`, with the turn-end drafts the digester keeps there (§4.8).
+The rest of the design, including the panel's model bullets and the other `kb` commands, is still a plan (§9 has the
+phases).
 
 The design holds decisions, their reasons and dated findings from real agent runs. Details live in code and tests,
 which cite it by section. Read the section before changing what it covers:
@@ -47,7 +49,8 @@ only where a module isn't in the real one yet, which downloads them again from `
   settings: ask the user to run it.
 - `kb note` and `kb hook` write to the real inbox and markers, and the inbox is append-only. `kb doctor --fix` edits
   the real agents' settings, and writes and starts a workspace's `fabric-ingest@<workspace>.timer` once a project is
-  allowed there, and `fabricd.service` and `agentsview.service` once one is allowed anywhere. Where a user unit can't
+  allowed there, and `fabricd.service`, `fabric-panel.service` and `agentsview.service` once one is allowed anywhere.
+  Where a user unit can't
   sandbox agentsview, it stages a system unit, with `install-agentsview.sh` beside it for the user to run with sudo.
   Tests that run `kb doctor` with an allow list use the `lab` fixture, whose stand-in `systemctl` keeps them off the
   real user manager. To try a command that writes, with `XDG_DATA_HOME` unset, give it a throwaway home:
@@ -155,6 +158,13 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   fail; `internal/paths`, `gitinfo`, `workspace` and `notes` read paths, git, the `[[workspace]]` roots and notes as
   their Python twins do, and `internal/pyjson` writes JSON as `json.dumps` does. The pytest fixture builds kb-go from
   the tree under test, so `pytest` needs Go.
+- **The panel.** `internal/panel` is `kb-go panel` (§4.8): `store.go` reads its view from `state.db` read-only, and
+  writes it only to dismiss a loop; `settings.go` reads `[panel] listen` and `hosts`, which `config.panel_settings`
+  checks the same way for `kb doctor`; `server.go` serves the page only to the host names those give, and a dismiss
+  only from the panel's own page; `events.go` tells the page to read itself again when `state.db` changes. The
+  digester writes the `drafts` it shows. `tests/test_panel.py` runs the binary over HTTP on a `state.db` the real
+  tracker and digester write. `fabricd_unit.py` writes both units, fabricd's and `fabric-panel.service`, from a
+  `Service` each.
 - **fabricd.** `fabricd.start` is the process (`fabricd` on PATH): it reads `[agentsview] port` and `[sessions]
   idle_minutes` once, takes `fabricd.lock` beside `state.db` so that one runs per data folder, and runs `fabricd.serve`
   until SIGTERM or SIGINT, which waits for the step under way; a second signal ends it at once. The tracker and the

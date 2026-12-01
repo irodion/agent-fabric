@@ -5,6 +5,7 @@ default's under `[publish]` and `[ingest]`, a root's in its `[[workspace]]` entr
 Codex's config: it changes or adds only its own lines, and writes only if the result reads back as intended."""
 
 import copy
+import ipaddress
 import json
 import re
 import tomllib
@@ -19,6 +20,7 @@ from agent_fabric.paths import config_file, expand, tilde
 from agent_fabric.sandboxes import replace_file
 
 HOOKS = ("start", "stop")
+PANEL_LISTEN = "127.0.0.1:8090"  # the panel's address by default: loopback only (docs/design.md §5, §7)
 NEXT_TABLE = re.compile(r"^[ \t]*\[", re.MULTILINE)
 WORKSPACE_HEADER = re.compile(r"^[ \t]*\[\[[ \t]*workspace[ \t]*\]\][^\r\n]*(?:\r?\n|\Z)", re.MULTILINE)
 
@@ -239,6 +241,47 @@ def fabricd_settings(config: Config) -> FabricdSettings:
             f"[sessions] idle_minutes is a whole number of minutes from 1 to {MAX_IDLE_MINUTES}, not {minutes!r}"
         )
     return FabricdSettings(port, timedelta(minutes=minutes))
+
+
+@dataclass(frozen=True)
+class PanelSettings:
+    """The panel's settings (`[panel] listen` and `hosts`), which `kb-go panel` reads itself, checked here the same
+    way, so that `kb doctor` reports one it would stop on (docs/design.md §4.8)."""
+
+    listen: str = PANEL_LISTEN
+    hosts: tuple[str, ...] = ()
+
+
+def panel_settings(config: Config) -> PanelSettings:
+    """ValueError where one is wrong: a listen address that's a wildcard, which serves every network the machine is
+    on, or a name, which resolves to whatever it resolves to (§7)."""
+    table = _fabricd_table(config, "panel")
+    listen = table.get("listen", PANEL_LISTEN)
+    if not isinstance(listen, str) or not _an_address(listen):
+        raise ValueError(
+            "[panel] listen is an IP address and a port, not a wildcard or a name, "
+            f'as "{PANEL_LISTEN}", not {listen!r}'
+        )
+    hosts = table.get("hosts", [])
+    if not isinstance(hosts, list) or not all(
+        isinstance(host, str) and host and not set(host) & set(":/ \t[]") for host in hosts
+    ):
+        raise ValueError(f"[panel] hosts is a list of host names without a port, not {hosts!r}")
+    return PanelSettings(listen, tuple(hosts))
+
+
+def _an_address(listen: str) -> bool:
+    host, colon, port = listen.rpartition(":")
+    if not colon or not port.isascii() or not port.isdigit() or int(port) > 65535:
+        return False
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    elif ":" in host:  # an IPv6 address needs its brackets beside a port
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_unspecified
+    except ValueError:
+        return False
 
 
 def _fabricd_table(config: Config, name: str) -> dict[str, object]:

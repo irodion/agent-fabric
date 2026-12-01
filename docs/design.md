@@ -67,10 +67,11 @@ Switch freely between coding agents without losing the history of what was done 
  ┌──────────────▼───────────────────────────────────────────────┐
  │ fabricd (Python)                                              │
  │  tracker ── session lifecycle (active → idle → finalized)     │
- │  observer ─ rules ─┬─> panel  127.0.0.1:8090 (SSE web page)   │
+ │  observer ─ rules ─┬─> state.db ──> kb-go panel 127.0.0.1:8090│
+ │                    │                (Go, SSE web page)        │
  │                    └─> llama-server 127.0.0.1:8091 (SLM)      │
  │  digester ─ extract → redact → gitleaks gate → commit         │
- │  state.db (loops, cursors, ledger) · index.db (FTS5)          │
+ │  state.db (loops, drafts, ledger) · index.db (FTS5)           │
  └──────────────┬───────────────────────────────────────────────┘
                 │ git
  ┌──────────────▼───────────────┐       ┌───────────────────────────┐
@@ -82,8 +83,8 @@ Switch freely between coding agents without losing the history of what was done 
  Notes: agents run `kb note` (skill `kb-note`) → ~/.local/share/agent-fabric/inbox/ → kb inbox · search · ingest
 ```
 
-One long-running Python daemon (`fabricd`) hosts tracker, observer, digester and panel. Ingest is a separate
-short-lived job. The `kb` CLI and `kb mcp` read the same local files. `kb note` writes to the inbox directly; it
+One long-running Python daemon (`fabricd`) hosts tracker, observer and digester; the panel is a Go process of its
+own, `kb-go panel`, over the same `state.db` (§4.8, 2026-12-01). Ingest is a separate short-lived job. The `kb` CLI and `kb mcp` read the same local files. `kb note` writes to the inbox directly; it
 needs neither agentsview nor fabricd (§4.10).
 
 ## 4. Components
@@ -468,7 +469,8 @@ text of a failed call, which agentsview drops (§4.1). The digest stores an exce
   read again, and written by §4.5. One that can't be written now waits and is tried again, less often each time,
   since each try reads the whole transcript; one whose session
   reopened waits for the next finalization; one its source no longer has, or no feed reads, is dropped and logged.
-  The draft digest at each turn end is left for the panel, which is what shows it (code review, 2026-11-22).
+  The draft digest at each turn end is left for the panel, which is what shows it (code review, 2026-11-22): the
+  digester keeps it in `state.db`, redacted, for an active session only (§4.8, 2026-12-01).
 
 ### 4.4 Digest
 
@@ -914,7 +916,7 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
   takes reading the file, which can fail, and one marker would then be two loops. Two tests with one identical skip
   line in a file share a loop. It closes only by dismissal: whether a line is gone from every checkout and branch it
   was in is more than a session's snapshot shows, and closing on what one checkout shows kept closing loops whose
-  marker was still elsewhere. Until the panel, loops of fixed markers wait in `kb loops` for `kb loop close`. The
+  marker was still elsewhere. Loops of fixed markers wait for a dismissal in the panel or `kb loop close`. The
   marker rules run on every file but prose, by its extension (`*.md`, `*.markdown`, `*.rst`, `*.adoc`), which
   quotes markers; code in `docs/` and files such as `CMakeLists.txt` count. They run outside test folders too, as
   tests live in `src/lib.rs`, `app/tests.py` and `*.cy.ts`. A bare `fit(` or `xit(` counts in a test file whatever
@@ -968,7 +970,7 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
   `ci-config-edit` is found by today's `pyproject.toml`, whose tables may have moved, which affects only a flag that
   opens no loop.
 
-Until the panel, `kb loops --flags` lists the flags of the rules that open no loop.
+The panel shows a session's flags of the rules that open no loop, and `kb loops --flags` lists a project's.
 
 The patterns are a first cut. Each code review round of this work found more of their false positives (`clf.fit(`
 read as a focused test, markers quoted in docs), so they're tuned from real runs rather than by review: a false
@@ -1011,24 +1013,50 @@ llama-server is down or slow, the panel runs rules-only.
 - Trust boundary: transcript and tool output are untrusted input. The SLM starts with no tools; read-only tools
   may come later under the limits in §7. Panel renders plain text only.
 
-**Panel UI.** Starlette app on `127.0.0.1:8090` with SSE updates, opened in a browser, VS Code Simple Browser or
-Cursor's browser tab. The mock-up below is a placeholder. The real layout is decided in a prototype session in
-phase 1, with throwaway versions run against recorded sessions: one page for all sessions or one per session, and
-what comes first. If both layouts are cheap to keep, the choice becomes a config switch.
+**Panel UI.** A web page with SSE updates, opened in a browser, VS Code Simple Browser or Cursor's browser tab. The
+layout was settled in a prototype session (2026-12-01): nine throwaway layouts on the same synthetic sessions, then
+three variants of the one kept. It is C1, list and detail with a feed:
 
 ```
-┌ billing-api · cursor-ide · active 41 min ───────────────────────────────┐
-│ OPEN LOOPS                                                                │
-│  ● L-0142 test_retry_after_timeout skipped — "flaky, temporary"  [dismiss]│
-│  ○ L-0131 (from codex, 2 days ago) # type: ignore in client.py   [dismiss]│
-│ RISKS        ⚠ claimed "all tests pass" — last pytest run: 2 failed       │
-│ DECISIONS    switched requests → httpx for async retries                  │
-│ ACTIONS      edited 4 files · 9 commands · 2 commits                      │
-└───────────────────────────────────────────────────────────────────────────┘
+┌ Feed, newest first ─────────────────────────────────────────────────────────────┐
+│ [2 min · Turn end · goal · pytest: 2 failed] [6 min · L140 test-focused …] [ …  │
+├ Live ──────────────┬ billing-api · claude · started 41 min ago ─────────────────┤
+│ ● billing-api   2  │ Open loops                  │ Draft                          │
+│ ● web-console   1  │  ● L142 test-disabled …     │  Goal  Add retries …           │
+│ Finished today     │ From other sessions         │  Tests pytest: failed (…)      │
+│ ○ billing-api      │  ○ L131 lint-suppressed …   │  Prompts / Commands / Tests /  │
+│                    │ Flags                       │  Changes / … (folded text)     │
+│                    │  ◆ destructive-cmd …        │                                │
+└────────────────────┴─────────────────────────────┴────────────────────────────────┘
 ```
 
-When a session starts in a project, the panel shows that project's open loops from earlier sessions, whichever
-agent created them. That is for me to read; nothing goes to the agent unless I pull it.
+The feed is every project's turn ends and flags; the list, the live sessions and those finished in the last day,
+headless runs left out, as their digests stay local (§4.3); the detail, the chosen session's open loops, then the
+project's open loops from other sessions, whichever agent created them (the carry-over), then its flags of the rules
+that open no loop, beside its latest draft. That is for me to read; nothing goes to the agent unless I pull it. The
+styling is neutral until a round of its own.
+
+**The panel, built (2026-12-01).** Written in Go from the start (§6): `kb-go panel`, which `kb panel` hands over to,
+runs as `fabric-panel.service`, a unit of its own that `kb doctor --fix` writes beside fabricd's, on the same
+condition, rather than inside the Python fabricd. It reads `state.db` read-only, and writes it only to dismiss a
+loop, as `kb loop close` does, so the loops table has two writers until fabricd moves to Go (decided 2026-12-01). The
+page reads `state.db` again on each SSE `change`, which the panel sends when the database or its write-ahead log
+changes on disk, polled every half second.
+
+- **Drafts.** At each turn end of a session still active, the digester renders the digest as it would be written
+  then, redacts it as a local digest is, and keeps it in `state.db`'s `drafts` with its goal (the first prompt's
+  first line) and its last test run's line, which the feed and the draft's header show. The panel parses no Markdown:
+  it shows the draft cut at its `## ` headings, each part as plain text. A session first seen already idle, as on
+  fabricd's first start, gets none, so a backlog renders no draft beside each digest.
+- **Where it listens.** `[panel] listen`, an IP address and a port, `127.0.0.1:8090` by default; a wildcard or a
+  name stops it with exit 2, which `kb doctor` reports, as one serves every network the machine is on and the other
+  whatever it resolves to. Each request must name a host the panel answers to: its address, `localhost` on
+  loopback, the machine's own name elsewhere (as Tailscale's MagicDNS serves it), and those in `[panel] hosts`.
+  The names come from the config, never from the request, as a page another site rebinds to the panel's address
+  names its own site in both Host and Origin. A dismiss must come from the panel's own page by its Origin. Off
+  loopback there's no login: anyone who reaches the address reads the panel (§7).
+- **Untrusted text.** Everything on the page is escaped, and a Content-Security-Policy lets it run only its own
+  script and style. It sets no `frame-ancestors`, as VS Code's Simple Browser shows a page in a frame.
 
 ### 4.9 Query: `kb` CLI and MCP
 
@@ -1537,7 +1565,8 @@ nothing from it, so hooks and notes don't load it.
 | Unit (systemd --user, unless the row says otherwise) | Command | Bind |
 |---|---|---|
 | `agentsview.service` (sandboxed; user or system unit, §4.1) — `kb doctor --fix` sets it up with fabricd's: two transient user units probe whether they hold, on the machine alone: with the sandbox settings, a home file it can't write and loopback it can reach; with `IPAddressDeny=any` alone, loopback it can't, which shows the filter is applied. Only those answers, and systemd's 226/NAMESPACE, mean a system unit; any other failure can't tell. Where they hold, kb writes and starts a user unit; where not, it stages the system unit with `User=` in its data folder, beside a script that installs it (kb doctor's step copies the script out of the home as root, checks it against the sha256 of the one kb wrote, shows it and runs the copy with `sudo sh` on a y or Y, all one command that stops at any failure with a nonzero status and then removes the copy (an interrupt leaves it in /tmp), so what the administrator reads is what runs; the script enables and starts a first install, restarts one already there only while it's enabled, and refuses a masked unit, one kb didn't write, or a staged unit that differs from the one it was written with), then only reads it. Either unit sets `MemoryHigh=2G`, which a user unit gets only with the memory controller delegated (§4.1, Cost). The probe on the devbox (2026-11-23): the home stays writable, so a system unit. | `agentsview serve --no-browser --no-update-check --port <port> --replace` | `127.0.0.1:<port>` (8080 by default) |
-| `fabricd.service` | tracker, observer, digester, panel. `kb doctor --fix` writes and starts it once a workspace allows a project, as it does ingest's timers: the allow list is the say-so to publish, and a machine that only takes notes runs no daemon (2026-11-22). It runs the installed `fabricd` with a `PATH` of gitleaks' and git's folders, and keeps a unit the user disabled or masked off; `install.sh` restarts a running one of kb's on the new code. `KillMode=mixed`: a stop sends SIGTERM to fabricd alone, which waits for the step under way, so a wiki commit or gitleaks scan it runs isn't killed with it, and `TimeoutStopSec=300` outlasts both, where systemd's 90 s wouldn't outlast a commit's 120 (Bugbot, 2026-11-23) (code review, 2026-11-22). `Restart=on-failure`, except after a config it can't read (exit 2) or another fabricd on its data folder (exit 3), so neither restarts every 30 s; a bad config waits for a fix: `kb doctor` checks fabricd's settings itself and `--fix` starts it once they read. A `fabricd.service` kb didn't write is the user's, left as it is | 127.0.0.1:8090 |
+| `fabricd.service` | tracker, observer, digester. `kb doctor --fix` writes and starts it once a workspace allows a project, as it does ingest's timers: the allow list is the say-so to publish, and a machine that only takes notes runs no daemon (2026-11-22). It runs the installed `fabricd` with a `PATH` of gitleaks' and git's folders, and keeps a unit the user disabled or masked off; `install.sh` restarts a running one of kb's on the new code. `KillMode=mixed`: a stop sends SIGTERM to fabricd alone, which waits for the step under way, so a wiki commit or gitleaks scan it runs isn't killed with it, and `TimeoutStopSec=300` outlasts both, where systemd's 90 s wouldn't outlast a commit's 120 (Bugbot, 2026-11-23) (code review, 2026-11-22). `Restart=on-failure`, except after a config it can't read (exit 2) or another fabricd on its data folder (exit 3), so neither restarts every 30 s; a bad config waits for a fix: `kb doctor` checks fabricd's settings itself and `--fix` starts it once they read. A `fabricd.service` kb didn't write is the user's, left as it is | — |
+| `fabric-panel.service` | `kb-go panel`, the live panel (§4.8). `kb doctor --fix` writes and starts it with fabricd's, on the same condition and with the same handling of a unit the user turned off or wrote. `Restart=on-failure`, except after a config it can't use (exit 2), so an address not there yet at boot, as Tailscale's, is tried again (2026-12-01) | `[panel] listen`, 127.0.0.1:8090 by default |
 | `llama-panel.service` | `llama-server` with E4B | 127.0.0.1:8091 |
 | `fabric-ingest@<workspace>.timer` | `kb ingest --workspace <workspace>` daily at 03:00, one instance per workspace (`default`, or the root's escaped path, which the unit passes back as the root), each on its own backend: `codex` by default, another agent's CLI, or later `local` (which starts a llama-server on 8092), §4.7. One unit per workspace keeps their locks, failures and last runs apart, so a locked or failing workspace hides nothing about the others, and `kb doctor` reads each from systemd. The run's gate decides whether there's work and a run adds to the branch waiting for review, so a daily run costs no more than a weekly one and review stays weekly. `Persistent=true`, so a machine asleep at 03:00 runs it on waking. `kb doctor --fix` writes a workspace's instance once a project is allowed there, with a `PATH` of the folders of the tools ingest runs, the workspace's backend's CLI and node, since a unit gets none of a shell's (codex lives under nvm), and the shell's `XDG_*_HOME` and the backends' home variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), and removes the instance of a workspace that's gone. It replaces the `fabric-ingest.timer` and `.service` of v0.6 with the `default` instance, which starts disabled or masked if the old timer was. That `PATH` depends on the shell, so a unit counts as current while its own still finds the tools. While systemd runs the timer, `kb doctor` looks for the tools on that saved `PATH`, not the shell's: the timer's row names a tool it lost, and the ingest row checks the shell's `PATH` for a workspace whose timer is off, masked or gone, where `kb ingest` runs from a shell, and for one whose unit can't run (its kb or service gone, a tool lost, systemd not answering). So a shell without nvm, such as a non-interactive ssh, reports no missing codex while the unit finds it, and only a lost tool makes the unit stale there (2026-11-27). The unit keeps the Node it was written with: removing that Node version (an LTS upgrade that drops the old one) breaks each run until `kb doctor --fix` writes the unit again from a shell whose `PATH` finds the new codex. A run that finds another holding ingest's lock exits 75, which the unit counts as a success, and a timer the user disabled or masked stays off, even when `--fix` rewrites its units. `kb doctor` asks systemd whether it's on and running and how its last run went, which needs no marker: a reboot forgets a failure, and the next failed run shows it again | — |
 | `fabric-prune@<workspace>.timer` | `kb prune --workspace <workspace>` weekly, one instance per workspace as for ingest, which writes only when a page meets its trigger (§4.7; `kb lint` runs in `kb ingest`, before its gate) | — |
@@ -1561,8 +1590,7 @@ hooks' markers stay machine-wide, since a session belongs to an agent, not a wor
 
 ## 6. Stack
 
-Python 3.13+ with uv; `httpx` + `httpx-sse` (adapter), `starlette` + `uvicorn` (panel), `mcp` official SDK (MCP
-server), `pydantic` (schemas), stdlib `sqlite3` (FTS5). External binaries: agentsview (CI-built, pinned),
+Python 3.13+ with uv; `httpx` + `httpx-sse` (adapter), `mcp` official SDK (MCP server), `pydantic` (schemas), stdlib `sqlite3` (FTS5). External binaries: agentsview (CI-built, pinned),
 llama.cpp `llama-server` (SYCL or Vulkan build), `gitleaks`, `git`, `codex`, and the other agents' CLIs where a
 workspace chooses one as its backend (§4.7). `kb setup` uses `questionary` (§4.11), `kb`'s first runtime dependency.
 Dev: ruff, mypy, pytest, pinned per project. CI: GitHub Actions with the `vet` gate (§4.1) and `lint` (shellcheck,
@@ -1607,6 +1635,10 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
 ## 7. Security and privacy
 
 - Everything binds to 127.0.0.1. No auth needed while loopback-only; agentsview's `--require-auth` if that changes.
+  The panel alone can listen elsewhere, by `[panel] listen` (2026-12-01): there it has no login, so whoever reaches
+  its address, such as a tailnet's other devices, reads the sessions' loops, flags and drafts, and can dismiss a
+  loop. It answers only to the names its config gives, which stops another site's page, rebound to its address,
+  from reading it or posting a dismiss (§4.8).
 - Redaction before write, gitleaks gate, pre-commit backstop (§4.5). The wiki repo is not treated as secret-safe.
 - Allow list: only listed projects are published (§4.5).
 - Workspaces keep work apart (§4.11): a note reaches only its workspace's inbox, `kb inbox`, ingest and wiki, except a
@@ -1731,10 +1763,10 @@ neither agentsview nor fabricd, so a one-week trial in one or two projects runs 
 `kb ingest` and `kb lint` on the `codex` backend follow, for the same reason (§4.7). They are built and first ran on a
 real model on 2026-11-12; their daily timer followed (§5), and `kb lint`'s summary check comes with `kb prune`. Then
 CI with the `vet` gate for this repo; the agentsview pin bumped to v0.46.1 (2026-11-19, §4.1); adapter,
-normalizer and tracker (built); digester (the rendering, git snapshots, the writer with allow list/redaction/gate/commit, and the loop over the tracker's changes, built; turn-end drafts come with the panel); `fabricd` running the tracker and the digester, and its unit (built), for the CLI agents: agentsview for Claude Code
+normalizer and tracker (built); digester (the rendering, git snapshots, the writer with allow list/redaction/gate/commit, and the loop over the tracker's changes, built; turn-end drafts, built with the panel); `fabricd` running the tracker and the digester, and its unit (built), for the CLI agents: agentsview for Claude Code
 and Codex, and their own readers for Copilot CLI and Cursor CLI (built); wiki repo skeleton; `kb mcp` with its CLI twins, in Go (built); the rules and open loops, with `kb loops` and
 `open_loops` (built, 2026-11-30); a prototype session for the panel layout, then the panel with rules only (incl.
-carry-over).
+carry-over), in Go (built, 2026-12-01, §4.8).
 
 **Go port.** Alongside phase 1 and after it, in §6's order; each step lands when the Go piece passes the same tests
 and replaces the Python one.
