@@ -13,11 +13,13 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime, timedelta
 
 from agent_fabric.capture import Message, SessionMeta
 from agent_fabric.normalize import ERRORS, Action, events, shows_files
 from agent_fabric.pages import name_part, sessions_folder
+from agent_fabric.secretgate import redact
 from agent_fabric.snapshot import MAX_DIFF, Snapshot, added_lines, parse
 
 SCHEMA = "fabric.digest/1"
@@ -215,9 +217,14 @@ def render(
     project: str,
     revision: int,
 ) -> str:
-    """The digest's Markdown: front matter, then §4.4's sections in order."""
-    said = [message for message in messages if not message.is_system]
-    found = events(meta, said)
+    """The digest's Markdown: front matter, then §4.4's sections in order. Every text is redacted whole before a
+    section cuts it (a pasted block to its ends, an output to its tail), as a cut can hide what makes a secret
+    recognisable (§7); the writer redacts the whole digest again."""
+    said = [_redacted_message(message) for message in messages if not message.is_system]
+    found = [
+        dataclass_replace(event, actions=tuple(_redacted_action(action) for action in event.actions))
+        for event in events(meta, said)  # read from the tool inputs as written, which redacting could break
+    ]
     actions = [(event.ordinal, action) for event in found for action in event.actions]
     shells = [(ordinal, action) for ordinal, action in actions if action.kind == "shell"]
     prompts = [message for message in said if message.role == "user"]
@@ -526,7 +533,7 @@ def _changes(first: Snapshot | None, last: Snapshot | None) -> _Section:
         more = len(last.untracked) - MAX_FILES
         names = ", ".join(f"`{_inline(name)}`" for name in last.untracked[:MAX_FILES])
         head.append("Untracked: " + names + (f", and {more} more" if more > 0 else ""))
-    lines = last.diff.rstrip("\n").split("\n") if last.diff else []
+    lines = redact(last.diff).rstrip("\n").split("\n") if last.diff else []  # whole, before it's cut to its head
     entries: tuple[str, ...] = ()
     if lines:
         shown = "\n".join(lines[:DIFF_LINES])
@@ -547,7 +554,7 @@ def _markers(diff: str) -> Iterable[str]:
         for line, added in added_lines(found):
             for kind, pattern in MARKERS:
                 if pattern.search(added):
-                    shown = added.strip()[:MAX_MARKER]
+                    shown = redact(added.strip())[:MAX_MARKER]
                     yield f"- {kind} · `{_inline(found.path)}:{line}` · `{_inline(shown)}`"
                     break
 
@@ -602,6 +609,35 @@ def _final(said: Sequence[Message]) -> Message | None:
     closing = [message for message in said if message.content or message.tool_calls or message.role != "assistant"]
     last = closing[-1] if closing else None
     return last if last and last.role == "assistant" and last.content and not last.tool_calls else None
+
+
+def _redacted_message(message: Message) -> Message:
+    """A message with its prompt or answer, its thinking and its tools' results redacted whole: not the tools' inputs,
+    which `events` reads commands from as JSON."""
+    calls = tuple(
+        call.model_copy(
+            update={
+                "result_content": _redact(call.result_content),
+                "result_events": tuple(
+                    event.model_copy(update={"content": _redact(event.content)}) for event in call.result_events
+                ),
+            }
+        )
+        for call in message.tool_calls
+    )
+    update = {"content": _redact(message.content), "thinking_text": _redact(message.thinking_text)}
+    return message.model_copy(update=update | {"tool_calls": calls})
+
+
+def _redacted_action(action: Action) -> Action:
+    """An action's input, command and output redacted whole, once `events` has read them."""
+    return dataclass_replace(
+        action, input=_redact(action.input), command=_redact(action.command), output=_redact(action.output)
+    )
+
+
+def _redact(text: str | None) -> str | None:
+    return redact(text) if text else text
 
 
 def _first_error(output: str | None) -> str:

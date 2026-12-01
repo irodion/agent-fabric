@@ -591,7 +591,10 @@ For every file written into the wiki repo, in order:
 
 1. Regex redaction: known token shapes (`sk-…`, `ghp_…`, `github_pat_…`, AWS keys, JWTs, `Bearer …`, private key
    blocks), `KEY=value` assignments for secret-looking names, contents of `.env*` files read by tools, email
-   addresses, `/home/<user>` → `~`.
+   addresses, `/home/<user>` → `~`. The renderer redacts each text whole before a section cuts it (a prompt's
+   pasted block to its ends, a failed command's output to its tail, the diff to its head), as a cut can leave a
+   key's payload without the BEGIN line its pattern needs (CodeRabbit on PR #70, 2026-12-01); the whole digest is
+   redacted again before it's written. A draft is the same render.
 2. `gitleaks stdin` on the redacted text. Any finding → write to `~/.local/share/agent-fabric/quarantine/`, show
    a panel notice, do not commit.
 3. Write the file, append to `log.md`, `git add <paths>`, commit (`digest: <project> <agent> <shortid>`). The repo's
