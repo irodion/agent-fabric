@@ -54,9 +54,14 @@ func events(w http.ResponseWriter, r *http.Request, store Store, ending <-chan s
 }
 
 // version changes whenever `state.db` does: a commit grows or rewrites its write-ahead log, a checkpoint the file
-// itself. Without either file yet, it's the zero version.
+// itself. Without either file yet, it's the zero version. An empty log is no log: the panel's own read makes one
+// where no writer has the database open, which isn't a change.
 func (s Store) version() dbVersion {
-	return dbVersion{versionOf(s.Path), versionOf(s.Path + "-wal")}
+	log := versionOf(s.Path + "-wal")
+	if log.size == 0 {
+		log = fileVersion{}
+	}
+	return dbVersion{versionOf(s.Path), log}
 }
 
 type dbVersion [2]fileVersion
