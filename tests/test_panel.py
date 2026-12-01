@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -126,6 +126,24 @@ def test_a_live_session_is_listed_and_a_headless_run_is_not(lab: Lab, panel: Pan
     assert "claude" in page["live"]
     assert "s1" in page["live"]
     assert "h1" not in page["live"]
+
+
+def test_a_session_finished_in_the_last_day_is_listed_and_an_older_one_is_not(lab: Lab, panel: Panel) -> None:
+    """On the real clock, which the panel reads: its sessions, messages and steps two hours ago, the others' days."""
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    lab.step(LATER)  # s1 finalizes, days before now
+    ago = datetime.now(UTC) - timedelta(hours=2)
+    lab.source.add("s9", cwd=str(lab.repo))
+    turn(lab.source, "s9", ago)
+    lab.step(ago + 3 * SECOND)
+    lab.step(ago + timedelta(hours=1))  # s9 finalizes an hour ago
+
+    page = panel.page()
+
+    assert "s9" in page["finished"]
+    assert "s1" not in page["finished"]
+    assert "s1" not in page["live"]
 
 
 def other_repo(lab: Lab, name: str) -> Path:
