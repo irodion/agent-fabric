@@ -599,8 +599,7 @@ For every file written into the wiki repo, in order:
    text before its cut, then blanking what gitleaks finds in it, was built and parked unmerged (2026-12-02):
    three review rounds each found blockers in its line handling, and no real secret turned up in
    this machine's sessions and digests to weigh against that (every quarantined digest was a false positive),
-   while step 2 holds back anything gitleaks recognises. The patterns read each run of a name or token once, so a
-   long unbroken line costs linear time.
+   while step 2 holds back anything gitleaks recognises.
 2. `gitleaks stdin` on the redacted text. Any finding → write to `~/.local/share/agent-fabric/quarantine/`, show
    a panel notice, do not commit. A `gitleaks:allow` in the text allows nothing (`--ignore-gitleaks-allow`), as
    it's the session's text, not mine, and the Markers section lists the lines that carry one (2026-12-02). The same
