@@ -657,7 +657,7 @@ other folders appear as their files do. The rules for `kb prune`'s summaries joi
 phase 2 (§9).
 
 ```
-AGENTS.md          schema: the wording of ingest's questions, and the rules for `kb prune`'s summaries
+AGENTS.md          schema: the wording of ingest's questions, and (phase 2) the rules for `kb prune`'s summaries
 index.md           generated catalogue (never hand-edited)
 log.md             append-only, one line per digest/ingest (merge=union in .gitattributes)
 manifests/...      what each ingest branch took and what became of each note, and its review list

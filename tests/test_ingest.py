@@ -1010,6 +1010,7 @@ def test_a_new_wiki_holds_the_wording_of_its_questions(lab: Lab) -> None:
 
     assert lab.kb("ingest").exit_code == 0
 
+    assert lab.show("main", "index.md") == "# Index\n"
     agents = lab.show("main", "AGENTS.md")
     assert "- useful: Would a future agent plausibly act better for knowing this?\n" in agents
     assert "Contradicting means both can't be true, not that one is newer." in agents
@@ -1020,7 +1021,7 @@ def test_the_log_keeps_a_digests_line_on_main_and_ingests_lines_on_merge(lab: La
     three_notes(lab)
     assert lab.kb("ingest").exit_code == 0
     digest = "2026-10-31 digest github.com/me/proj claude a1b2c3d4\n"
-    (lab.wiki / "log.md").write_text((lab.wiki / "log.md").read_text() + digest)
+    (lab.wiki / "log.md").write_text(lab.show("main", "log.md") + digest)
     lab.wiki_git("commit", "-qam", "digest")
 
     lab.merge()
