@@ -596,10 +596,14 @@ For every file written into the wiki repo, in order:
    cut to its tail, a command or first error line cut to 300 characters, a marker cut to 200 or shown as one line:
    each can keep part of a secret without what its pattern needs (a key's BEGIN line, a token's full length). A
    key's BEGIN with no END after it blanks the rest of the digest, as its pattern runs to the end. Redacting each
-   text before its cut is on branch `digest-redaction`, held back because `redact`'s secret-name pattern takes
-   quadratic time on a long unbroken line, which drafts and digests already pay.
+   text before its cut, then blanking what gitleaks finds in it, is parked on branch `redact-before-cut`
+   (2026-12-02): three review rounds each found blockers in its line handling, and no real secret turned up in
+   this machine's sessions and digests to weigh against that (every quarantined digest was a false positive),
+   while step 2 holds back anything gitleaks recognises. The patterns read each run of a name or token once, so a
+   long unbroken line costs linear time.
 2. `gitleaks stdin` on the redacted text. Any finding → write to `~/.local/share/agent-fabric/quarantine/`, show
-   a panel notice, do not commit.
+   a panel notice, do not commit. A `gitleaks:allow` in the text allows nothing (`--ignore-gitleaks-allow`), as
+   it's the session's text, not mine, and the Markers section lists the lines that carry one (2026-12-02).
 3. Write the file, append to `log.md`, `git add <paths>`, commit (`digest: <project> <agent> <shortid>`). The repo's
    own gitleaks pre-commit hook is a second backstop; never `--no-verify`. A digest the last commit already holds
    makes no commit. `index.md` stays as it is: it catalogues pages, which ingest files on its branch, and a digest

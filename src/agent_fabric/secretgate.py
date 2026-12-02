@@ -53,7 +53,9 @@ PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ..
     (re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), REDACTED),
     (re.compile(r"(?:(?<=file://)|(?<![\w./~-]))/(?:home|Users)/[^/\s\"')\]]+"), "~"),
 )
-ARGS = ("gitleaks", "stdin", "--no-banner", "--log-level", "error", "--redact")
+# A `gitleaks:allow` in the text is the text's, not the user's: a transcript can hold one, and a digest's Markers list
+# the lines that carry it, so it allows nothing here.
+ARGS = ("gitleaks", "stdin", "--no-banner", "--log-level", "error", "--redact", "--ignore-gitleaks-allow")
 REPORT = ("--report-format", "json", "--report-path", "-", "--exit-code", "0")
 
 
