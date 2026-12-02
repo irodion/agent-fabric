@@ -10,10 +10,9 @@ from pathlib import Path
 
 REDACTED = "[redacted]"
 SECRET_WORD = r"(?:secret|token|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)"
-# The characters of a name or a token. The three patterns below that read a run of them start only where the run
-# starts and read it once, possessively, so a long unbroken line takes linear time; starting at each boundary inside
-# the run, as `\b` alone did, took a minute on a 200 KB line. A match `\b` started inside a run keeps the run's first
-# part in its replacement, so the same text is redacted.
+# A name's or a token's characters. The three patterns below that read a run of them start only at the run's start and
+# read it once, possessively, so a long line takes linear time; the part of the run before where `\b` would have
+# started the match is kept in the replacement.
 RUN = "A-Za-z0-9_-"
 VALUE = r"""(?:"[^"\n]*"?|'[^'\n]*'?|\S+)"""  # a quoted value whole, even with no closing quote
 
@@ -53,8 +52,7 @@ PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ..
     (re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), REDACTED),
     (re.compile(r"(?:(?<=file://)|(?<![\w./~-]))/(?:home|Users)/[^/\s\"')\]]+"), "~"),
 )
-# A `gitleaks:allow` in the text allows nothing: an agent writes most of what kb scans (a transcript, a note, lines
-# it added), so its comment would let its own secret through, into the wiki or a flag (§4.5, §4.8).
+# A `gitleaks:allow` in the text allows nothing, as an agent writes most of what kb scans (§4.5).
 ARGS = ("gitleaks", "stdin", "--no-banner", "--log-level", "error", "--redact", "--ignore-gitleaks-allow")
 REPORT = ("--report-format", "json", "--report-path", "-", "--exit-code", "0")
 

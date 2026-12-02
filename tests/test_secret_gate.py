@@ -16,6 +16,7 @@ AWS_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
 GITHUB_PAT = "ghp" + "_" + ALNUM + "Ab3D"
 FINE_GRAINED = "github" + "_pat_" + ALNUM + "_" + ALNUM + ALNUM
 OPENAI = "sk" + "-" + ALNUM + ALNUM
+STRIPE = "sk_" + "live_" + ALNUM[:24]  # a shape none of redact's patterns knows
 JWT = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0" + "." + ALNUM
 PRIVATE_KEY = "-----BEGIN RSA " + "PRIVATE KEY-----\n" + ALNUM + "\n" + ALNUM + "\n-----END RSA " + "PRIVATE KEY-----"
 CORPUS = {
@@ -87,17 +88,13 @@ def test_the_scan_names_the_rule_and_never_the_secret() -> None:
 @needs_gitleaks
 def test_a_comment_that_allows_a_secret_doesnt_hide_it_from_the_scan() -> None:
     """A line in the text can say `gitleaks:allow`, as a digest's Markers list such lines (§4.5)."""
-    stripe = "sk_" + "live_" + ALNUM[:24]
-
-    assert scan(f"x = '{stripe}'  # gitleaks" + ":allow", ENV) == ["stripe-access-token"]
+    assert scan(f"x = '{STRIPE}'  # gitleaks" + ":allow", ENV) == ["stripe-access-token"]
 
 
 @needs_gitleaks
 def test_a_comment_that_allows_a_secret_doesnt_hide_it_from_the_rules_either() -> None:
     """An agent can write the comment beside a key it adds, or in a command a flag quotes (§4.8)."""
-    stripe = "sk_" + "live_" + ALNUM[:24]
-
-    assert findings(f"x = 1\nx = '{stripe}'  # gitleaks" + ":allow", ENV) == [("stripe-access-token", 2)]
+    assert findings(f"x = 1\nx = '{STRIPE}'  # gitleaks" + ":allow", ENV) == [("stripe-access-token", 2)]
 
 
 def stub(tmp_path: Path, script: str) -> dict[str, str]:
@@ -217,8 +214,7 @@ def test_a_secret_inside_a_longer_run_keeps_the_run_before_it(text: str, expecte
     ids=["dashed-words", "dashed-flags", "secret-words", "jwt-starts"],
 )
 def test_a_long_unbroken_line_is_redacted_in_linear_time(line: str) -> None:
-    """A pattern that started at each boundary inside a run read the run again from each: seconds here, a minute on a
-    200 KB line, at each digest the writer redacts whole (§4.5)."""
+    """Linear, not quadratic: a pattern that started at each boundary inside a run read the run again from each."""
     started = time.perf_counter()
     redact(line)
-    assert time.perf_counter() - started < 3  # under 0.3 s here; the quadratic patterns took 4 to 9
+    assert time.perf_counter() - started < 3
