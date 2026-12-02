@@ -87,7 +87,9 @@ def test_the_scan_names_the_rule_and_never_the_secret() -> None:
 
 @needs_gitleaks
 def test_a_comment_that_allows_a_secret_doesnt_hide_it_from_the_scan() -> None:
-    """A line in the text can say `gitleaks:allow`, as a digest's Markers list such lines (§4.5)."""
+    """A line in the text can say `gitleaks:allow`, as a digest's Markers list such lines (§4.5). Redaction leaves
+    the value to the scan."""
+    assert redact(STRIPE) == STRIPE
     assert scan(f"x = '{STRIPE}'  # gitleaks" + ":allow", ENV) == ["stripe-access-token"]
 
 
@@ -214,7 +216,8 @@ def test_a_secret_inside_a_longer_run_keeps_the_run_before_it(text: str, expecte
     ids=["dashed-words", "dashed-flags", "secret-words", "jwt-starts"],
 )
 def test_a_long_unbroken_line_is_redacted_in_linear_time(line: str) -> None:
-    """Linear, not quadratic: a pattern that started at each boundary inside a run read the run again from each."""
+    """Linear, not quadratic (§4.5): a pattern that started at each boundary inside a run read the run again from
+    each. These take under 0.3 s; the quadratic patterns took 4 s to minutes."""
     started = time.perf_counter()
     redact(line)
     assert time.perf_counter() - started < 3
