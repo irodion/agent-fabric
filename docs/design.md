@@ -604,8 +604,8 @@ For every file written into the wiki repo, in order:
 2. `gitleaks stdin` on the redacted text. Any finding → write to `~/.local/share/agent-fabric/quarantine/`, show
    a panel notice, do not commit. A `gitleaks:allow` in the text allows nothing (`--ignore-gitleaks-allow`), as
    it's the session's text, not mine, and the Markers section lists the lines that carry one (2026-12-02). The same
-   holds for every scan of what enters the wiki (`secretgate.scan`: ingest's notes and excerpts too), while the
-   observer's rules, which read my own lines, keep the comment.
+   holds for every gitleaks scan kb runs, ingest's and the observer's rules' too (§4.8): an agent writes most of
+   what they read, so an allow it wrote would let its own secret through.
 3. Write the file, append to `log.md`, `git add <paths>`, commit (`digest: <project> <agent> <shortid>`). The repo's
    own gitleaks pre-commit hook is a second backstop; never `--no-verify`. A digest the last commit already holds
    makes no commit. `index.md` stays as it is: it catalogues pages, which ingest files on its branch, and a digest
@@ -956,7 +956,9 @@ its own session's transcript, and every other loop waits for a person (2026-11-3
 - `ci-config-edit` counts `pyproject.toml` only where a hunk sits in a checker's table (`[tool.ruff…]`, mypy,
   pyright, pylint, coverage, pytest), found in the file as it is now.
 - `secret-candidate` runs gitleaks once over every added line and keeps the rule's id and the file and line, never
-  the text. Where gitleaks can't run, the rule finds nothing and fabricd logs why, once.
+  the text. Where gitleaks can't run, the rule finds nothing and fabricd logs why, once. A `gitleaks:allow` on a
+  line doesn't hide it (§4.5), as the agent may have written it: a fake key I allowed in a fixture, added during a
+  session, opens a loop I close.
 - `safety-bypass` is named by its command alone: the branch a snapshot shows later may not be the one it ran on,
   and a session that switched branches would open the same bypass again for each.
 - A session's rules run over its whole transcript each time, so its old flag says nothing new: a loop closed or
