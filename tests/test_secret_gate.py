@@ -84,6 +84,14 @@ def test_the_scan_names_the_rule_and_never_the_secret() -> None:
     assert rules == ["aws-access-token"]
 
 
+@needs_gitleaks
+def test_a_comment_that_allows_a_secret_doesnt_hide_it_from_the_scan() -> None:
+    """A line in the text can say `gitleaks:allow`, as a digest's Markers list such lines (§4.5)."""
+    stripe = "sk_" + "live_" + ALNUM[:24]
+
+    assert scan(f"x = '{stripe}'  # gitleaks" + ":allow", ENV) == ["stripe-access-token"]
+
+
 def stub(tmp_path: Path, script: str) -> dict[str, str]:
     folder = a_stub(tmp_path / "stub", "gitleaks", f"#!/bin/sh\n{script}\n").parent
     return {"HOME": str(tmp_path), "PATH": f"{folder}:{os.environ['PATH']}"}
