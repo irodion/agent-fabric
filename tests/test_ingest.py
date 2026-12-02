@@ -1015,6 +1015,23 @@ def test_a_new_wiki_holds_the_wording_of_its_questions(lab: Lab) -> None:
     assert "Contradicting means both can't be true, not that one is newer." in agents
 
 
+def test_a_new_wiki_starts_with_an_index_and_a_log_that_both_branches_add_to(lab: Lab) -> None:
+    """§4.6's skeleton: a digest appends to `log.md` on main while ingest's branch appends to it too, and the merge
+    keeps both lines."""
+    three_notes(lab)
+    assert lab.kb("ingest").exit_code == 0
+    assert lab.show("main", "index.md") == "# Index\n"
+    digest = "2026-10-31 digest github.com/me/proj claude a1b2c3d4\n"
+    (lab.wiki / "log.md").write_text(lab.show("main", "log.md") + digest)
+    lab.wiki_git("commit", "-qam", "digest")
+
+    lab.merge()
+
+    log = (lab.wiki / "log.md").read_text()
+    assert digest in log
+    assert log.count(" ingest ") == 3
+
+
 def test_the_wording_the_model_sees_comes_from_the_wikis_agents_file(lab: Lab) -> None:
     seeded(lab)
     agents = lab.wiki / "AGENTS.md"

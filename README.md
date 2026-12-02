@@ -15,10 +15,14 @@ To set it up, follow [Install](#install), on your own or with an agent guiding y
 | Part | State |
 |---|---|
 | Agent notes: `kb note`, `kb inbox`, the `kb-note` skill, start and stop hooks, `kb doctor`, `kb setup`, workspaces | Built and in use |
-| Notes into the wiki: `kb ingest` on the `codex` or `claude` backend and its daily timer, `kb lint` | Built; first run on Codex on 2026-11-12 |
+| Notes into the wiki: a wiki repo per workspace, made on first use with its `index.md`, `log.md` and `AGENTS.md` (§4.6), `kb ingest` on the `codex` or `claude` backend and its daily timer, `kb lint` | Built; first run on Codex on 2026-11-12 |
 | CI that builds and vets a pinned [agentsview](https://github.com/kenn-io/agentsview) release | Built |
-| `--backend local`, `kb prune`, `kb retro` | Planned (§4.7) |
-| Session digests, the `fabricd` daemon, live panel, `kb search`, `kb catchup`, `kb mcp` | Planned (§3, §4.1–4.9) |
+| Session digests for the CLI agents: agentsview for Claude Code and Codex, Copilot CLI's and Cursor CLI's own readers, the tracker and the digester, run by the `fabricd` daemon (§4.1–4.5) | Built, 2026-11-27 |
+| The observer's rules and open loops: `kb loops`, `kb loop close` (§4.8) | Built, 2026-11-30 |
+| The live panel, `kb panel`, with rules, carried-over loops and turn-end drafts (§4.8) | Built, 2026-12-01 |
+| `kb mcp`, with its twins `kb show`, `kb search`, `kb sessions`, `kb catchup`, `kb reindex` (§4.9) | Built, 2026-11-28 |
+| The panel's model bullets, digests into `kb ingest` | Planned, phase 2 (§4.8, §11) |
+| `--backend local`, `kb prune`, `kb retro` | Planned, phase 2 (§4.7) |
 | IDE agents (Cursor IDE, VS Code Copilot Chat) | Planned, phase 3 (§9) |
 
 ## How it works
@@ -522,8 +526,8 @@ src/agent_fabric/
   `uv lock --upgrade`.
 - `build-agentsview.yml`: builds the agentsview release pinned in `vendor/agentsview.pin` with telemetry compiled
   out, after the same gate, and publishes it from a manual run on `main`. `scripts/install-agentsview.sh` installs it
-  after checking its checksum and build attestation. Nothing in `kb` uses agentsview yet; it's the capture layer for
-  the planned session digests (§4.1).
+  after checking its checksum and build attestation. It's the capture layer that `fabricd` reads Claude Code's and
+  Codex's sessions through (§4.1).
 
 ## License
 
