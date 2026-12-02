@@ -17,11 +17,11 @@ To set it up, follow [Install](#install), on your own or with an agent guiding y
 | Agent notes: `kb note`, `kb inbox`, the `kb-note` skill, start and stop hooks, `kb doctor`, `kb setup`, workspaces | Built and in use |
 | Notes into the wiki: a wiki repo per workspace (§4.6), `kb ingest` on the `codex` or `claude` backend and its daily timer, `kb lint` | Built; first run on Codex on 2026-11-12 |
 | CI that builds and vets a pinned [agentsview](https://github.com/kenn-io/agentsview) release | Built |
-| Session digests for the CLI agents, run by the `fabricd` daemon (§4.1–4.5) | Built, 2026-11-27 |
+| Session digests: Claude Code and Codex through agentsview, Copilot CLI and Cursor CLI through their own readers, run by the `fabricd` daemon (§4.1–4.5) | Built, 2026-11-27 |
 | The observer's rules and open loops: `kb loops`, `kb loop close` (§4.8) | Built, 2026-11-30 |
 | The live panel, `kb panel`, with rules, carried-over loops and turn-end drafts (§4.8) | Built, 2026-12-01 |
 | `kb mcp`, with its twins `kb show`, `kb search`, `kb sessions`, `kb catchup`, `kb reindex` (§4.9) | Built, 2026-11-27 |
-| The panel's model bullets, digests into `kb ingest`, `--backend local`, `kb prune`, `kb retro` | Planned, phase 2 (§4.7, §4.8, §11) |
+| The panel's model bullets, digests into `kb ingest`, `--backend local`, `kb prune`, `kb retro` | Planned, phase 2 (§9) |
 | IDE agents (Cursor IDE, VS Code Copilot Chat) | Planned, phase 3 (§9) |
 
 ## How it works
