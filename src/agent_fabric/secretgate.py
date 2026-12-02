@@ -53,9 +53,7 @@ PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ..
     (re.compile(r"(?<![A-Za-z0-9._%+-])(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), REDACTED),
     (re.compile(r"(?:(?<=file://)|(?<![\w./~-]))/(?:home|Users)/[^/\s\"')\]]+"), "~"),
 )
-# A `gitleaks:allow` in the text is the text's, not the user's: a transcript can hold one, and a digest's Markers list
-# the lines that carry it, so it allows nothing here.
-ARGS = ("gitleaks", "stdin", "--no-banner", "--log-level", "error", "--redact", "--ignore-gitleaks-allow")
+ARGS = ("gitleaks", "stdin", "--no-banner", "--log-level", "error", "--redact")
 REPORT = ("--report-format", "json", "--report-path", "-", "--exit-code", "0")
 
 
@@ -70,17 +68,21 @@ def redact(text: str) -> str:
 
 
 def scan(text: str, env: Mapping[str, str]) -> list[str]:
-    """The ids of the gitleaks rules the text trips, never the secrets themselves."""
-    return sorted({rule for rule, _ in findings(text, env)})
+    """The ids of the gitleaks rules the text trips, never the secrets themselves: the gate on what enters the wiki,
+    where a `gitleaks:allow` in the text allows nothing, as it's the text's, not the user's. A transcript or a note
+    can hold one, and a digest's Markers list the lines that carry one."""
+    return sorted({rule for rule, _ in findings(text, env, honour_allow=False)})
 
 
-def findings(text: str, env: Mapping[str, str]) -> list[tuple[str, int]]:
+def findings(text: str, env: Mapping[str, str], *, honour_allow: bool = True) -> list[tuple[str, int]]:
     """Each gitleaks finding in the text: its rule's id and its line, counted from 1; never the secret itself. A
-    report with no line gives 0."""
+    report with no line gives 0. A line with `gitleaks:allow` on it has none, unless `honour_allow` is false: the
+    observer's rules read the user's own lines, where the comment is the user's."""
     home = Path(env["HOME"])
+    allow = () if honour_allow else ("--ignore-gitleaks-allow",)
     try:
         done = subprocess.run(
-            [*ARGS, *REPORT],
+            [*ARGS, *allow, *REPORT],
             input=text,
             cwd=home if home.is_dir() else None,  # not wherever kb was run, which may hold a gitleaks config
             env=dict(env),
