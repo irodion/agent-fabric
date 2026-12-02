@@ -93,14 +93,11 @@ def test_a_comment_that_allows_a_secret_doesnt_hide_it_from_the_scan() -> None:
 
 
 @needs_gitleaks
-def test_the_rules_findings_in_the_users_own_lines_keep_their_gitleaks_allow() -> None:
-    """A fixture's fake key the user allowed is no `secret-candidate` (§4.8); only what's bound for the wiki ignores
-    the comment."""
+def test_a_comment_that_allows_a_secret_doesnt_hide_it_from_the_rules_either() -> None:
+    """An agent can write the comment beside a key it adds, or in a command a flag quotes (§4.8)."""
     stripe = "sk_" + "live_" + ALNUM[:24]
-    line = f"x = '{stripe}'  # gitleaks" + ":allow"
 
-    assert findings(line, ENV) == []
-    assert findings(f"x = '{stripe}'", ENV) == [("stripe-access-token", 1)]
+    assert findings(f"x = 1\nx = '{stripe}'  # gitleaks" + ":allow", ENV) == [("stripe-access-token", 2)]
 
 
 def stub(tmp_path: Path, script: str) -> dict[str, str]:
