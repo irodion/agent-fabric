@@ -651,7 +651,10 @@ commits in the checkout, git's index lock and its mid-merge refusal are what cou
 ### 4.6 Wiki repo
 
 One local repo per workspace, for all its projects, with no remote: `~/wiki` for the default workspace and
-`~/.local/share/agent-fabric/workspaces/<name>-<hash>/wiki` for a workspace root, out of the root (§4.11).
+`~/.local/share/agent-fabric/workspaces/<name>-<hash>/wiki` for a workspace root, out of the root (§4.11). Ingest or
+the digest writer, whichever comes first, makes it with `AGENTS.md`, `index.md`, `log.md` and `.gitattributes`; the
+other folders appear as their files do. The rules for `kb prune`'s summaries join `AGENTS.md` with `kb prune`, in
+phase 2 (§9).
 
 ```
 AGENTS.md          schema: the wording of ingest's questions, and the rules for `kb prune`'s summaries
@@ -1793,9 +1796,7 @@ neither agentsview nor fabricd, so a one-week trial in one or two projects runs 
 real model on 2026-11-12; their daily timer followed (§5), and `kb lint`'s summary check comes with `kb prune`. Then
 CI with the `vet` gate for this repo; the agentsview pin bumped to v0.46.1 (2026-11-19, §4.1); adapter,
 normalizer and tracker (built); digester (the rendering, git snapshots, the writer with allow list/redaction/gate/commit, and the loop over the tracker's changes, built; turn-end drafts, built with the panel); `fabricd` running the tracker and the digester, and its unit (built), for the CLI agents: agentsview for Claude Code
-and Codex, and their own readers for Copilot CLI and Cursor CLI (built); wiki repo skeleton (built with `kb ingest`, 2026-11-05: a workspace's wiki is made on first use, by
-ingest and the digest writer alike, with `index.md`, `log.md`, its `merge=union` and the
-schema's `AGENTS.md`; `kb prune`'s rules there and the folders that hold its and `kb retro`'s pages come in phase 2);
+and Codex, and their own readers for Copilot CLI and Cursor CLI (built); wiki repo skeleton (built with `kb ingest`, 2026-11-05, §4.6);
 `kb mcp` with its CLI twins, in Go (built); the rules and open loops, with `kb loops` and
 `open_loops` (built, 2026-11-30); a prototype session for the panel layout, then the panel with rules only (incl.
 carry-over), in Go (built, 2026-12-01, §4.8).
