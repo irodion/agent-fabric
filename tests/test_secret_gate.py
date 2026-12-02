@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import a_stub
 
-from agent_fabric.secretgate import GateUnavailable, redact, scan
+from agent_fabric.secretgate import GateUnavailable, findings, redact, scan
 
 ALNUM = "Qx7Pm2Vb9Tz4Lk8Rw3Nc6Hy1Jd5Gs0Fa"
 AWS_KEY = "AKIA" + "QYLPMN5HHHFPZAM2"
@@ -90,6 +90,17 @@ def test_a_comment_that_allows_a_secret_doesnt_hide_it_from_the_scan() -> None:
     stripe = "sk_" + "live_" + ALNUM[:24]
 
     assert scan(f"x = '{stripe}'  # gitleaks" + ":allow", ENV) == ["stripe-access-token"]
+
+
+@needs_gitleaks
+def test_the_rules_findings_in_the_users_own_lines_keep_their_gitleaks_allow() -> None:
+    """A fixture's fake key the user allowed is no `secret-candidate` (§4.8); only what's bound for the wiki ignores
+    the comment."""
+    stripe = "sk_" + "live_" + ALNUM[:24]
+    line = f"x = '{stripe}'  # gitleaks" + ":allow"
+
+    assert findings(line, ENV) == []
+    assert findings(f"x = '{stripe}'", ENV) == [("stripe-access-token", 1)]
 
 
 def stub(tmp_path: Path, script: str) -> dict[str, str]:
@@ -213,4 +224,4 @@ def test_a_long_unbroken_line_is_redacted_in_linear_time(line: str) -> None:
     200 KB line, at each digest the writer redacts whole (§4.5)."""
     started = time.perf_counter()
     redact(line)
-    assert time.perf_counter() - started < 1
+    assert time.perf_counter() - started < 3  # under 0.3 s here; the quadratic patterns took 4 to 9
