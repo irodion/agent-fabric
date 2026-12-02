@@ -20,7 +20,7 @@ To set it up, follow [Install](#install), on your own or with an agent guiding y
 | Session digests for the CLI agents: agentsview for Claude Code and Codex, Copilot CLI's and Cursor CLI's own readers, the tracker and the digester, run by the `fabricd` daemon (§4.1–4.5) | Built, 2026-11-27 |
 | The observer's rules and open loops: `kb loops`, `kb loop close` (§4.8) | Built, 2026-11-30 |
 | The live panel, `kb panel`, with rules, carried-over loops and turn-end drafts (§4.8) | Built, 2026-12-01 |
-| `kb mcp`, with its twins `kb show`, `kb search`, `kb sessions`, `kb catchup`, `kb reindex` (§4.9) | Built, 2026-11-28 |
+| `kb mcp`, with its twins `kb show`, `kb search`, `kb sessions`, `kb catchup`, `kb reindex` (§4.9) | Built, 2026-11-27 |
 | The panel's model bullets, digests into `kb ingest` | Planned, phase 2 (§4.8, §11) |
 | `--backend local`, `kb prune`, `kb retro` | Planned, phase 2 (§4.7) |
 | IDE agents (Cursor IDE, VS Code Copilot Chat) | Planned, phase 3 (§9) |
