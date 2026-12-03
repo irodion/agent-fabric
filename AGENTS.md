@@ -21,6 +21,7 @@ which cite it by section. Read the section before changing what it covers:
 - §4.10: notes, how a note is signed, the hooks, `kb doctor`
 - §4.1: the agentsview pin, its build, the vet gate
 - §4.8: the observer's rules and open loops, `kb loops`
+- §4.12: task cards, `kb task` (designed, not built)
 - §7: anything that reaches an agent's prompt or leaves the machine
 - §10: testing in a real agent, and where each agent records what a hook did
 

@@ -1,9 +1,9 @@
 # agent-fabric — design
 
-Status: draft v0.7, 2026-11-13 (v0.3 had two review rounds; v0.4 put the CLI agents first and added the CLI
+Status: draft v0.8, 2026-12-03 (v0.3 had two review rounds; v0.4 put the CLI agents first and added the CLI
 capture check, §4.1; v0.5 adds agent notes, §4.10; v0.6 rebuilds ingest around notes, §4.7; v0.7 splits a machine into
-workspaces, lets each choose its ingest backend, and sets up through `kb setup`, §4.11). Name: agent-fabric;
-CLI: `kb`.
+workspaces, lets each choose its ingest backend, and sets up through `kb setup`, §4.11; v0.8 adds task cards, §4.12).
+Name: agent-fabric; CLI: `kb`.
 Background research: `~/code/reports/Cross agent coding memory harness.md`, `~/code/reports/Inbox to wiki.md`.
 
 ## 1. Goal
@@ -1106,6 +1106,8 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb loop close <id>` | — | (CLI only; agents can't close loops) |
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
+| `kb task list [--status S] [--project P]`, `kb task show <id>` | `list_tasks(project?, status?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header (planned, §4.12) |
+| `kb task add\|move\|comment\|attach …` | — | the card's id (CLI only, planned, §4.12) |
 | `kb-go hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
 | `kb ingest`, `kb lint`, `kb prune`, `kb retro`, `kb reindex`, `kb doctor` | — | maintenance (§4.7) |
 
@@ -1592,6 +1594,89 @@ and widely used library for exactly these prompts; a full-screen TUI framework w
 It is `kb`'s first runtime dependency, so it passes the vet gate like any other (§4.1), and the rest of `kb` imports
 nothing from it, so hooks and notes don't load it.
 
+### 4.12 Task cards: `kb task`
+
+Work that outlasts a session has no place in kb. A note is a fact for the next agent, and it can't change once it's
+filed. A loop is something the rules found, which a person can only dismiss (§4.8). The `kb-note` skill sends a task's
+progress to "the repo's task list", which most repos don't have, so that progress piles up as `status` notes
+(§11). A task card is the unit of work that people and agents share: a markdown file with a status line that puts it
+in a lane of a kanban board, with comments appended and attachments beside it.
+
+**Cards aren't notes.** A card changes as it moves and gathers comments, while the inbox is append-only and a filed
+claim never changes (§4.10). So cards get their own folder and their own schema, `fabric.task/1`, and nothing about
+the inbox, ingest or the wiki changes.
+
+**Where they live** (decided 2026-12-03): per workspace, beside its inbox, in `tasks/` (§4.11). A card is not kept in
+the repo it's about. The repo already has its history in git, a card is written by agents and so is untrusted, and the
+workspace is already what keeps one client's work apart from another's (§7). A card names its project the way a note
+does: the project id, or `machine`.
+
+```
+tasks/
+  t3f9a01/             a folder per card, named by its id: "t" and 6 hex digits, like a note's "n"
+    card.md
+    screenshot.png     its attachments: plain files directly in the folder, no folders and no dotfiles
+```
+
+```markdown
+---
+schema: "fabric.task/1"
+id: "t3f9a01"
+title: "Flaky test in the parser suite"
+project: "github.com/example/demo"
+assignee: "Codex"
+created: "2026-12-02T08:00:00Z"
+refs: ["tests/test_parse.py"]
+loop: null
+status: "doing"
+---
+What the task is, in markdown.
+
+## Comments
+
+### 2026-12-02T09:14Z · Codex
+Reproduced with --count 50.
+```
+
+- **Format.** The front matter is the same `key: <JSON>` lines as a note's, so it is read without a YAML library. A
+  card read back is checked field by field, as a note is, and a card that fails the check is skipped. Its folder's
+  name must be its id.
+- **Lanes.** `status` names the card's lane: `backlog`, `todo`, `doing`, `review` or `done`. A status that names no
+  lane puts the card in an `unsorted` lane, so a typo never hides it. Within a lane, cards are in order of `created`.
+  There is no sort file, since that would be one more thing that changes. A manual order can come later as a `rank`
+  line, if people want one.
+- **Writes.** Moving a card rewrites its `status` line and nothing else, through a new file renamed over the old one,
+  so a reader sees either the old card or the new one. A comment is appended, `### <time in UTC> · <author>` followed
+  by its text, and the section is started by the first comment. A heading inside a comment is escaped, so a comment
+  can't forge another. Both take a lock on the card's folder, so a move can't drop a comment written at the same
+  moment. `kb` writes nothing else in a card, and a person may edit one by hand: kb reads whatever is there. A move is
+  one line in a diff.
+- **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [-]` (the description
+  comes on stdin) creates a folder exclusively, drawing a new id on a clash, as a note does. `kb task move <id>
+  <status>` takes only a lane's name. `kb task comment <id> ["text" | -]` is signed as a note is (§4.10). `kb task
+  attach <id> <file>` copies a file in, under a name that passes the attachment check. `kb task list [--status S]
+  [--project P]` and `kb task show <id>` print under the untrusted header, as `kb inbox` does. The MCP server gets
+  `list_tasks` and `get_task`, which only read (§4.9). There is no delete: a card stays in `done` until archiving is
+  decided (§11).
+- **Loop to card** (decided 2026-12-03): `kb task add --from-loop <id>` makes a card from an open loop. Its title is
+  taken from the loop's rule and subject, its project from the loop, and it records `loop: <id>` and a `loop:<id>`
+  ref. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
+  their own state, and the panel marks a loop that has a card. Whether finishing the card should dismiss its loop is
+  still open (§11).
+- **Status notes become comments** (decided 2026-12-03): `kb note --kind status --task <id> "text"` appends a comment
+  to the card instead of writing to the inbox, with a note's signature, length limit and escaping. The skill sends a
+  task's progress there, and everything else stays a note. Status notes already in the inbox stay there and are
+  resolved as before. Nothing is migrated.
+- **The board.** The panel gets a `/tasks` page, a lane per status, with a card's page showing its description,
+  comments and attachments (§4.8). It answers only to the panel's host names, as the loops do. A move or comment must
+  come from the panel's own page, by its Origin, and goes through the same writer as `kb task`, so there is one
+  writer. An attachment is served only if it is a plain file directly in its card's folder and not a link. An image is
+  shown inline, and anything else, SVG included, is offered as a download, never rendered as a page. A prototype board
+  over synthetic cards checked the format and these rules in a real browser (2026-12-03).
+- **Setup.** `kb doctor` adds every workspace's `tasks/` to the agents' write lists along with its inbox (§4.10), and
+  `kb paths` names it.
+- **Not decided yet.** Whether cards reach a model: ingest doesn't read them, and the wiki doesn't take them (§11).
+
 ## 5. Processes, ports, locations
 
 | Unit (systemd --user, unless the row says otherwise) | Command | Bind |
@@ -1602,17 +1687,18 @@ nothing from it, so hooks and notes don't load it.
 | `llama-panel.service` | `llama-server` with E4B | 127.0.0.1:8091 |
 | `fabric-ingest@<workspace>.timer` | `kb ingest --workspace <workspace>` daily at 03:00, one instance per workspace (`default`, or the root's escaped path, which the unit passes back as the root), each on its own backend: `codex` by default, another agent's CLI, or later `local` (which starts a llama-server on 8092), §4.7. One unit per workspace keeps their locks, failures and last runs apart, so a locked or failing workspace hides nothing about the others, and `kb doctor` reads each from systemd. The run's gate decides whether there's work and a run adds to the branch waiting for review, so a daily run costs no more than a weekly one and review stays weekly. `Persistent=true`, so a machine asleep at 03:00 runs it on waking. `kb doctor --fix` writes a workspace's instance once a project is allowed there, with a `PATH` of the folders of the tools ingest runs, the workspace's backend's CLI and node, since a unit gets none of a shell's (codex lives under nvm), and the shell's `XDG_*_HOME` and the backends' home variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), and removes the instance of a workspace that's gone. It replaces the `fabric-ingest.timer` and `.service` of v0.6 with the `default` instance, which starts disabled or masked if the old timer was. That `PATH` depends on the shell, so a unit counts as current while its own still finds the tools. While systemd runs the timer, `kb doctor` looks for the tools on that saved `PATH`, not the shell's: the timer's row names a tool it lost, and the ingest row checks the shell's `PATH` for a workspace whose timer is off, masked or gone, where `kb ingest` runs from a shell, and for one whose unit can't run (its kb or service gone, a tool lost, systemd not answering). So a shell without nvm, such as a non-interactive ssh, reports no missing codex while the unit finds it, and only a lost tool makes the unit stale there (2026-11-27). The unit keeps the Node it was written with: removing that Node version (an LTS upgrade that drops the old one) breaks each run until `kb doctor --fix` writes the unit again from a shell whose `PATH` finds the new codex. A run that finds another holding ingest's lock exits 75, which the unit counts as a success, and a timer the user disabled or masked stays off, even when `--fix` rewrites its units. `kb doctor` asks systemd whether it's on and running and how its last run went, which needs no marker: a reboot forgets a failure, and the next failed run shows it again | — |
 | `fabric-prune@<workspace>.timer` | `kb prune --workspace <workspace>` weekly, one instance per workspace as for ingest, which writes only when a page meets its trigger (§4.7; `kb lint` runs in `kb ingest`, before its gate) | — |
-| `fabric-backup.timer` | daily SQLite backup of agentsview archive and `state.db`, and of every workspace's inbox and a `git bundle` of its wiki, which has no remote | — |
+| `fabric-backup.timer` | daily SQLite backup of agentsview archive and `state.db`, and of every workspace's inbox, its task cards (§4.12) and a `git bundle` of its wiki, which has no remote | — |
 
 | Path | Contents | In git |
 |---|---|---|
 | `~/.config/agent-fabric/config.toml` | machine settings (hooks, idle timeout, ports, project aliases) and every workspace's: the default's allow list and backend, and a `[[workspace]]` entry per root | no |
-| `<root>/.fabric/` | a workspace root's `inbox/`; its settings are in the machine config, and its wiki, `ingest-wt/`, local digests and quarantine in `~/.local/share/agent-fabric/workspaces/<name>-<hash>/` (§4.11) | no |
+| `<root>/.fabric/` | a workspace root's `inbox/` and `tasks/` (§4.12); its settings are in the machine config, and its wiki, `ingest-wt/`, local digests and quarantine in `~/.local/share/agent-fabric/workspaces/<name>-<hash>/` (§4.11) | no |
 | `~/.local/share/agent-fabric/state.db` | cursors, loops, flags | no (backed up) |
 | `~/.local/share/agent-fabric/index.db` | search index | no (rebuildable) |
 | `~/.local/share/agent-fabric/quarantine/` | digests blocked by gitleaks | no |
 | `~/.local/share/agent-fabric/local/` | digests of projects not on the allow list | no (backed up) |
 | `~/.local/share/agent-fabric/inbox/` | notes from `kb note`; `done/` once ingested (§4.10) | no (backed up) |
+| `~/.local/share/agent-fabric/tasks/` | task cards from `kb task`, a folder each with its attachments (§4.12) | no (backed up) |
 | `~/.local/share/agent-fabric/hooks/` | one marker per agent session, for the hooks, `kb note` and `kb doctor`; removed after 7 days without a hook (§4.10) | no |
 | `~/.agentsview/` | agentsview config + archive | no (backed up) |
 | `~/wiki/` | the default workspace's wiki repo | yes |
@@ -1686,6 +1772,10 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
 - Hosted ingest and `kb prune` send the notes of allowed projects, and ingest also excerpts of the files they cite, to
   the model's vendor, after the input gate (§4.7). Refs are read only from git objects of the note's own project, so a
   note can't get `~/.ssh` or an untracked file sent. The `local` backend sends nothing off the machine.
+- Task cards (§4.12) are untrusted in the same way as notes: agents write them, from inside their sandboxes. Their text
+  reaches an agent only through `kb task list`, `kb task show` and kb-go's read-only tools, under the untrusted
+  header. The panel escapes it, and serves an attachment only as a plain file in its card's own folder, an image
+  inline and anything else as a download. A card is kept in its workspace, not in a repo, and doesn't go to a model.
 - Agent notes (§4.10) can carry a prompt injection from whatever the agent read. They are labelled untrusted, never
   injected into prompts (the start hook gives only their count and the project id), and reach the wiki only through
   reviewed ingest. A note filed with `--machine` is listed in every project's sessions, so text written in one
@@ -1804,6 +1894,10 @@ carry-over), in Go (built, 2026-12-01, §4.8).
 **Go port.** Alongside phase 1 and after it, in §6's order; each step lands when the Go piece passes the same tests
 and replaces the Python one.
 
+**Task cards (§4.12).** After phase 1, in this order: `kb task` and the card format, with `kb doctor` adding
+`tasks/` to the write lists; a card made from a loop; status notes as comments, with the skill's change; the
+panel's `/tasks` page; `list_tasks` and `get_task`. The design came first (2026-12-03).
+
 **Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too (§11);
 the comparison with the `local` backend, then nightly on it (§10); `kb prune` and `kb retro`.
 
@@ -1902,6 +1996,17 @@ Decided 2026-11-28: a root's wiki moves out of the root into kb's data, since an
 kb's git then runs outside any sandbox, rather than running that git with hooks and fsmonitor off; with no migration,
 as kb has one install (§4.11).
 
+Decided 2026-12-03: work that spans sessions gets task cards, `fabric.task/1`, a folder each with a status line for
+its lane, comments appended and attachments beside it. They are kept per workspace beside the inbox, not in the repo
+they're about. An open loop can be made into a card, and a `status` note about a task becomes a comment on its card
+(§4.12).
+
+Open (2026-12-03), for task cards (§4.12):
+
+- Whether finishing a card made from a loop should dismiss the loop. Until that's decided, it doesn't.
+- Whether `done` cards are archived, as ingest moves notes to `done/`, and after how long.
+- Whether cards ever reach a model: as evidence for ingest, or filed on the project's page.
+
 Open (2026-11-26):
 
 - Whether `kb doctor` should say agentsview is starting, rather than running, while its unit is active and its port
@@ -1961,7 +2066,7 @@ project with `kb note --machine`, and the start hook counts `status` notes apart
   decisions: ingest had never run, as no project was on the allow list and `fabric-ingest.timer` wasn't built, and the
   first run took 22 notes from four projects (2026-11-12). Of the project's 3 `status` notes, one was an unchecked
   assumption, which the skill now calls a gotcha, and one recorded a task's progress that the repo's task list didn't
-  have yet, which the skill now sends to that list. Since then the timer runs ingest daily (§5), and its gate, 3 notes
+  have yet, which the skill now sends to that list (and, once built, to a task card, §4.12). Since then the timer runs ingest daily (§5), and its gate, 3 notes
   or one 7 days old, is the trigger by count, so notes wait at most a day past it. Open: whether that keeps a busy
   project's count down, which a few weeks of the timer show.
 
