@@ -1479,6 +1479,7 @@ repo holds its subprojects:
   .fabric/
     inbox/                   notes from every project below; its wiki (§4.6) and ingest worktree (§4.7) are in
                              kb's data, ~/.local/share/agent-fabric/workspaces/acme-<hash>/
+    tasks/                   task cards of every project below (§4.12)
   billing-api/               a project, its own git repo
   infra/
 ~/code/agent-fabric/         under no root: the default workspace
@@ -1609,7 +1610,8 @@ the inbox, ingest or the wiki changes.
 **Where they live** (decided 2026-12-03): per workspace, beside its inbox, in `tasks/` (§4.11). A card is not kept in
 the repo it's about. The repo already has its history in git, a card is written by agents and so is untrusted, and the
 workspace is already what keeps one client's work apart from another's (§7). A card names its project the way a note
-does: the project id, or `machine`.
+does: the project id, or `machine`. Unlike a `--machine` note, a card about the machine isn't copied into every
+workspace, since copies of something that changes would drift apart. It lives in the workspace it was added in.
 
 ```
 tasks/
@@ -1650,7 +1652,8 @@ Reproduced with --count 50.
   by its text, and the section is started by the first comment. A heading inside a comment is escaped, so a comment
   can't forge another. Both take a lock on the card's folder, so a move can't drop a comment written at the same
   moment. `kb` writes nothing else in a card, and a person may edit one by hand: kb reads whatever is there. A move is
-  one line in a diff.
+  one line in a diff. The writer lives in kb-go, so the panel and the CLI share one: `kb task`, and `kb note --task`
+  below, hand their writes to it as the commands in §6 do.
 - **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [-]` (the description
   comes on stdin) creates a folder exclusively, drawing a new id on a clash, as a note does. `kb task move <id>
   <status>` takes only a lane's name. `kb task comment <id> ["text" | -]` is signed as a note is (§4.10). `kb task
@@ -1660,7 +1663,8 @@ Reproduced with --count 50.
   decided (§11).
 - **Loop to card** (decided 2026-12-03): `kb task add --from-loop <id>` makes a card from an open loop. Its title is
   taken from the loop's rule and subject, its project from the loop, and it records `loop: <id>` and a `loop:<id>`
-  ref. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
+  ref. The card goes into the loop's own workspace, which the loop's key holds (§4.8), whichever folder the command
+  runs in. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
   their own state, and the panel marks a loop that has a card. Whether finishing the card should dismiss its loop is
   still open (§11).
 - **Status notes become comments** (decided 2026-12-03): `kb note --kind status --task <id> "text"` appends a comment
@@ -1668,14 +1672,19 @@ Reproduced with --count 50.
   task's progress there, and everything else stays a note. Status notes already in the inbox stay there and are
   resolved as before. Nothing is migrated.
 - **The board.** The panel gets a `/tasks` page, a lane per status, with a card's page showing its description,
-  comments and attachments (§4.8). It answers only to the panel's host names, as the loops do. A move or comment must
-  come from the panel's own page, by its Origin, and goes through the same writer as `kb task`, so there is one
-  writer. An attachment is served only if it is a plain file directly in its card's folder and not a link. An image is
+  comments and attachments (§4.8). The panel is one per machine, so the board shows every workspace's cards, as the
+  panel lists every workspace's loops, with each card's workspace on it and a choice of one workspace at a time. It
+  answers only to the panel's host names, as the loops do. A move or comment must come from the panel's own page, by
+  its Origin, and goes through the same writer as `kb task`. The page has no login, so a comment from it is signed
+  with the name typed in the form, marked as the panel's (`· panel`), and can never pass for an agent's signature.
+  The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
+  keeps notes and cards has no board, and uses `kb task list`. That's accepted for now. An attachment is served only if it is a plain file directly in its card's folder and not a link. An image is
   shown inline, and anything else, SVG included, is offered as a download, never rendered as a page. A prototype board
   over synthetic cards checked the format and these rules in a real browser (2026-12-03).
 - **Setup.** `kb doctor` adds every workspace's `tasks/` to the agents' write lists along with its inbox (§4.10), and
   `kb paths` names it.
-- **Not decided yet.** Whether cards reach a model: ingest doesn't read them, and the wiki doesn't take them (§11).
+- **Not decided yet.** Whether cards reach ingest's model or the wiki, which neither reads them now (§11), and whether
+  `done` cards are archived.
 
 ## 5. Processes, ports, locations
 
@@ -1755,7 +1764,8 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
 - Everything binds to 127.0.0.1. No auth needed while loopback-only; agentsview's `--require-auth` if that changes.
   The panel alone can listen elsewhere, by `[panel] listen` (2026-12-01): there it has no login, so whoever reaches
   its address, such as a tailnet's other devices, reads the sessions' loops, flags and drafts, and can dismiss a
-  loop. It answers only to the names its config gives, which stops another site's page, rebound to its address,
+  loop. Once the board is built (§4.12), they also read every workspace's task cards and their attachments, and can
+  move a card and comment on it. It answers only to the names its config gives, which stops another site's page, rebound to its address,
   from reading it or posting a dismiss (§4.8).
 - Redaction before write, gitleaks gate, pre-commit backstop (§4.5). The wiki repo is not treated as secret-safe.
 - Allow list: only listed projects are published (§4.5).
@@ -1774,8 +1784,10 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   note can't get `~/.ssh` or an untracked file sent. The `local` backend sends nothing off the machine.
 - Task cards (§4.12) are untrusted in the same way as notes: agents write them, from inside their sandboxes. Their text
   reaches an agent only through `kb task list`, `kb task show` and kb-go's read-only tools, under the untrusted
-  header. The panel escapes it, and serves an attachment only as a plain file in its card's own folder, an image
-  inline and anything else as a download. A card is kept in its workspace, not in a repo, and doesn't go to a model.
+  header. So, like a note's, a card's text reaches the model of the agent that reads it, and that model's vendor, with
+  no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. The panel escapes card
+  text, and serves an attachment only as a plain file in its card's own folder, an image inline and anything else as
+  a download. A card is kept in its workspace, not in a repo.
 - Agent notes (§4.10) can carry a prompt injection from whatever the agent read. They are labelled untrusted, never
   injected into prompts (the start hook gives only their count and the project id), and reach the wiki only through
   reviewed ingest. A note filed with `--machine` is listed in every project's sessions, so text written in one
