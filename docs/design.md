@@ -1643,7 +1643,9 @@ Reproduced with --count 50.
 - **Format.** The front matter is the same `key: <JSON>` lines as a note's, so it is read without a YAML library. A
   card read back is checked field by field, as a note is. Its folder's name must be its id. A card that fails the
   check, in a folder whose name is an id, isn't dropped: it shows in the `unsorted` lane and in `kb task list` by
-  that id alone, marked unreadable, so a hand edit that breaks the JSON doesn't hide it. It's mended by hand. Other
+  that id alone, marked unreadable, so a hand edit that breaks the JSON doesn't hide it. A filtered list includes
+  it too. It's mended by hand: `kb task` refuses to move, comment on or attach to it, and the board offers none of
+  those for it. Other
   folders in `tasks/` aren't kb's and are passed over. `kb task add` writes the `## Comments` heading when it creates the
   card, and the first line that is exactly that heading ends the description. A heading in the description or a
   comment is escaped when kb writes it, so neither can start a section or a comment of its own.
@@ -1656,7 +1658,8 @@ Reproduced with --count 50.
   line, if people want one.
 - **Writes.** Moving a card rewrites its `status` line and nothing else. A comment adds `### <UTC time, as created's>
   · <author>` and its text at the end. Both write a new file and rename it over the old one, so a reader sees the old
-  card or the new one, never half a comment, and both take a lock on the card's folder, so a move can't drop a
+  card or the new one, never half a comment, and both take a lock on the card's folder (the new file and the lock are
+  dotfiles, so neither counts as an attachment), so a move can't drop a
   comment written at the same moment. `kb` writes nothing else in a card. A person may edit one by hand, and kb reads whatever is there,
   but a hand edit takes no lock: a move or comment at the same moment can lose the edit, or the edit can lose it.
   That's accepted, since a card is edited by hand rarely and the loss is visible. A move is one line in a diff. The writer lives in kb-go, so the panel and the CLI share one: `kb task`, and `kb note --task`
@@ -1671,12 +1674,12 @@ Reproduced with --count 50.
   decided (§11).
 - **Loop to card** (decided 2026-12-03): `kb task add --from-loop <id>` makes a card from an open loop. Its title is
   taken from the loop's rule and subject, its project from the loop, and it records `loop: <id>` and a `loop:<id>`
-  ref. It takes a loop of the current folder's workspace, as `kb loops` lists them (§4.9), so the card and the loop
-  share a workspace. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
+  ref. It takes any loop of the current folder's workspace, so the card and the loop share a workspace. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
   their own state, and the panel marks a loop that has a card. Whether finishing the card should dismiss its loop is
   still open (§11).
 - **Status notes become comments** (decided 2026-12-03): `kb note --kind status --task <id> "text"` appends a comment
-  to the card instead of writing to the inbox, with a note's signature, length limit and escaping. The skill sends a
+  to the card instead of writing to the inbox, with a note's signature, length limit and escaping. It takes the
+  current folder's workspace's card, and refuses `--machine`. The skill sends a
   task's progress there, and everything else stays a note. Status notes already in the inbox stay there and are
   resolved as before. Nothing is migrated.
 - **The board.** The panel gets a `/tasks` page, a lane per status, with a card's page showing its description,
@@ -1684,10 +1687,10 @@ Reproduced with --count 50.
   panel lists every workspace's loops, with each card's workspace on it and a choice of one workspace at a time. It
   answers only to the panel's host names, as the loops do. A move or comment must come from the panel's own page, by
   its Origin, and goes through the same writer as `kb task`. The page has no login, so a comment from it is signed
-  `panel`, whoever typed it. The board shows card text as plain text, as the panel shows drafts (§4.8), so nothing
+  `panel`, whoever typed it, and `kb` refuses `panel` as an agent's name. The board shows card text as plain text, as the panel shows drafts (§4.8), so nothing
   in it renders as a heading or a link. It reads the cards again each time it's loaded, and doesn't watch `tasks/`,
-  as the panel watches `state.db`. A move from the page carries the status the page showed, and is refused if the
-  card has moved since, so a page left open can't undo a newer move.
+  as the panel watches `state.db`. A move from the page carries a hash of the card the page showed, and is
+  refused if the card has changed since, so a page left open can't undo a newer move or skip a newer comment.
   The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
   keeps notes and cards has no board, and uses `kb task list`. That's accepted for now.
 - **Attachments on the board.** An attachment is served only if it is a plain file directly in its card's folder and
