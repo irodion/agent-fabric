@@ -1642,20 +1642,22 @@ Reproduced with --count 50.
 
 - **Format.** The front matter is the same `key: <JSON>` lines as a note's, so it is read without a YAML library. A
   card read back is checked field by field, as a note is. Its folder's name must be its id. A card that fails the
-  check isn't dropped: it shows in the `unsorted` lane and in `kb task list` by its folder, marked unreadable, so a
-  hand edit that breaks the JSON doesn't hide it. `kb task add` writes the `## Comments` heading when it creates the
+  check, in a folder whose name is an id, isn't dropped: it shows in the `unsorted` lane and in `kb task list` by
+  that id alone, marked unreadable, so a hand edit that breaks the JSON doesn't hide it. It's mended by hand. Other
+  folders in `tasks/` aren't kb's and are passed over. `kb task add` writes the `## Comments` heading when it creates the
   card, and the first line that is exactly that heading ends the description. A heading in the description or a
   comment is escaped when kb writes it, so neither can start a section or a comment of its own.
-- **Ids.** `kb task add` draws an id that no workspace on the machine has yet, so an id names one card anywhere.
-  `move`, `comment`, `attach`, `show`, `get_task` and the board find a card by its id in whichever workspace holds it.
+- **Workspaces.** An id names a card within its workspace. `kb task` and the MCP tools act on the current folder's
+  workspace, as `kb note` and `kb inbox` do, so an agent in one workspace never reads or writes another's cards
+  (§4.11). The board, which shows every workspace, names a card by its workspace and its id.
 - **Lanes.** `status` names the card's lane: `backlog`, `todo`, `doing`, `review` or `done`. A status that names no
   lane puts the card in an `unsorted` lane, so a typo never hides it. Within a lane, cards are in order of `created`.
   There is no sort file, since that would be one more thing that changes. A manual order can come later as a `rank`
   line, if people want one.
-- **Writes.** Moving a card rewrites its `status` line and nothing else, through a new file renamed over the old one,
-  so a reader sees either the old card or the new one. A comment is appended as `### <UTC time, as created's> ·
-  <author>` followed by its text. Both take a lock on the card's folder, so a move can't drop a comment written at
-  the same moment. `kb` writes nothing else in a card. A person may edit one by hand, and kb reads whatever is there,
+- **Writes.** Moving a card rewrites its `status` line and nothing else. A comment adds `### <UTC time, as created's>
+  · <author>` and its text at the end. Both write a new file and rename it over the old one, so a reader sees the old
+  card or the new one, never half a comment, and both take a lock on the card's folder, so a move can't drop a
+  comment written at the same moment. `kb` writes nothing else in a card. A person may edit one by hand, and kb reads whatever is there,
   but a hand edit takes no lock: a move or comment at the same moment can lose the edit, or the edit can lose it.
   That's accepted, since a card is edited by hand rarely and the loss is visible. A move is one line in a diff. The writer lives in kb-go, so the panel and the CLI share one: `kb task`, and `kb note --task`
   below, hand their writes to it as the commands in §6 do.
@@ -1669,8 +1671,8 @@ Reproduced with --count 50.
   decided (§11).
 - **Loop to card** (decided 2026-12-03): `kb task add --from-loop <id>` makes a card from an open loop. Its title is
   taken from the loop's rule and subject, its project from the loop, and it records `loop: <id>` and a `loop:<id>`
-  ref. The card goes into the loop's own workspace, which the loop's key holds (§4.8), whichever folder the command
-  runs in. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
+  ref. It takes a loop of the current folder's workspace, as `kb loops` lists them (§4.9), so the card and the loop
+  share a workspace. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
   their own state, and the panel marks a loop that has a card. Whether finishing the card should dismiss its loop is
   still open (§11).
 - **Status notes become comments** (decided 2026-12-03): `kb note --kind status --task <id> "text"` appends a comment
@@ -1682,9 +1684,10 @@ Reproduced with --count 50.
   panel lists every workspace's loops, with each card's workspace on it and a choice of one workspace at a time. It
   answers only to the panel's host names, as the loops do. A move or comment must come from the panel's own page, by
   its Origin, and goes through the same writer as `kb task`. The page has no login, so a comment from it is signed
-  with the name typed in the form and marked as the panel's (`· panel`), never with an agent's name. The board reads
-  the cards again each time it's loaded, and doesn't watch `tasks/`, as the panel watches `state.db`. A move from a
-  page left open only sets the lane it names, so a stale page does no harm beyond that.
+  `panel`, whoever typed it. The board shows card text as plain text, as the panel shows drafts (§4.8), so nothing
+  in it renders as a heading or a link. It reads the cards again each time it's loaded, and doesn't watch `tasks/`,
+  as the panel watches `state.db`. A move from the page carries the status the page showed, and is refused if the
+  card has moved since, so a page left open can't undo a newer move.
   The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
   keeps notes and cards has no board, and uses `kb task list`. That's accepted for now.
 - **Attachments on the board.** An attachment is served only if it is a plain file directly in its card's folder and
@@ -1693,8 +1696,8 @@ Reproduced with --count 50.
   attachment`, never rendered as a page. A prototype board over synthetic cards checked the format and these rules in
   a real browser (2026-12-03).
 - **What the signatures don't stop.** `tasks/` is on the agents' write lists as the inbox is, so an agent can write a
-  card's file itself, past `kb`: forge a comment heading with any name, `· panel` included, or leave a link. As with
-  notes (§7), the signatures and escaping keep honest writers apart. They don't stop an agent that misbehaves, and
+  card's file itself, past `kb`: forge a comment heading with any name, `panel` included, leave a link, or write
+  another workspace's card, as the sandboxes don't enforce the split (§4.11). As with notes (§7), the signatures and escaping keep honest writers apart. They don't stop an agent that misbehaves, and
   the board's checks on links and attachments are what protect the reader.
 - **Setup.** `kb doctor` adds every workspace's `tasks/` to the agents' write lists along with its inbox (§4.10), and
   `kb paths` names it.
@@ -1801,9 +1804,10 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   write a card's file directly, past `kb`'s signatures and escaping. `kb` gives their text to an agent only through
   `kb task list`, `kb task show` and kb-go's read-only tools, under the untrusted header between markers drawn new
   for each answer, though an agent can also read the folder itself. So, like a note's, a card's text reaches the model of the agent that reads it, and that model's vendor, with
-  no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. The panel escapes card
-  text, and serves an attachment only as a plain file in its card's own folder, an image inline and anything else as
-  a download. A card is kept in its workspace, not in a repo.
+  no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. The panel shows card
+  text escaped, as plain text, and serves an attachment only as a plain file in its card's own folder, with
+  `nosniff`: inline only as PNG, JPEG, GIF or WebP whose first bytes match, and anything else, SVG included, as a
+  download. A card is kept in its workspace, not in a repo.
 - Agent notes (§4.10) can carry a prompt injection from whatever the agent read. They are labelled untrusted, never
   injected into prompts (the start hook gives only their count and the project id), and reach the wiki only through
   reviewed ingest. A note filed with `--machine` is listed in every project's sessions, so text written in one
