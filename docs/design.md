@@ -1667,8 +1667,8 @@ Reproduced with --count 50.
 - **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [-]` (the description
   comes on stdin) creates a folder exclusively, drawing a new id on a clash, as a note does. `kb task move <id>
   <status>` takes only a lane's name. `kb task comment <id> ["text" | -]` is signed as a note is (§4.10). `kb task
-  attach <id> <file>` copies a file in, under a name that passes the attachment check, and refuses one that's
-  already there, so it can't replace `card.md` or an earlier attachment. `kb task list [--status S]
+  attach <id> <file>` copies a file in under the card's lock, created exclusively, so it never replaces `card.md` or
+  an earlier attachment. A name already taken gets the next free one (`screenshot-2.png`), which kb prints. `kb task list [--status S]
   [--project P]` and `kb task show <id>` print under the untrusted header, between markers drawn new for each answer,
   as `kb inbox` does. The MCP server gets
   `list_tasks` and `get_task`, which only read (§4.9). There is no delete: a card stays in `done` until archiving is
@@ -1694,11 +1694,14 @@ Reproduced with --count 50.
   refused if the card has changed since, so a page left open can't undo a newer move or skip a newer comment.
   The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
   keeps notes and cards has no board, and uses `kb task list`. That's accepted for now.
-- **Attachments on the board.** The board reads a card and its attachments as the panel reads files an agent can
-  write (§4.8): by a path with no link along it, `tasks/` and the card's folder included, opened so that a swap
-  can't redirect it. An attachment is served only if it is a plain file directly in its card's folder, not
-  `card.md`, with one hard link only, as a second one could be another file of the user's that an agent linked
-  there. It's always sent with `X-Content-Type-Options: nosniff`. It is shown inline only as PNG, JPEG, GIF or WebP, and
+- **Links.** Every read and write of `tasks/` by kb (`kb task`, `kb note --task`, the MCP tools and the board) goes
+  by a path with no link along it, `tasks/` and the card's folder included, opened so that a swap can't redirect
+  it, as the rules read a checkout's files (§7). It takes a file only with one hard link, as a second could be a
+  file of the user's or another workspace's card that an agent linked there. A `card.md` that fails this is
+  unreadable, and an attachment that fails it isn't served. An agent can write `tasks/`, while kb runs outside its
+  sandbox, so this is what keeps kb from reading or writing where the agent can't.
+- **Attachments on the board.** An attachment is served only if it is a plain file directly in its card's folder,
+  not `card.md`, and passes the link rule above. It's always sent with `X-Content-Type-Options: nosniff`. It is shown inline only as PNG, JPEG, GIF or WebP, and
   only when its first bytes match that type. Anything else, SVG included, is sent with `Content-Disposition:
   attachment`, never rendered as a page. A prototype board over synthetic cards checked the format and these rules in
   a real browser (2026-12-03).
@@ -1707,8 +1710,9 @@ Reproduced with --count 50.
   another workspace's card, as the sandboxes don't enforce the split (§4.11). As with notes (§7), the signatures and
   escaping keep honest writers apart. They don't stop an agent that misbehaves, and the board's checks on links and
   attachments are what protect the reader.
-- **Setup.** `kb doctor --fix` creates every workspace's `tasks/` and adds it to the agents' write lists, as it
-  creates the inbox first (§4.10): a sandbox only grants writes to a folder that exists. `kb paths` names it.
+- **Setup.** `kb doctor` gets a row for each workspace's `tasks/`, as for its inbox, `missing` until it exists.
+  `--fix` creates it and adds it to the agents' write lists in the same step as the inbox (§4.10), since a sandbox
+  only grants writes to a folder that exists. `kb paths` names it.
 - **Not decided yet.** Whether cards reach ingest's model or the wiki, which neither reads them now (§11), and whether
   `done` cards are archived.
 
