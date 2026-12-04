@@ -78,7 +78,7 @@ def test_a_status_note_on_a_task_is_a_signed_comment_on_its_card_not_a_note(kb: 
     """`kb note --kind status --task <id>` hands the comment to kb-go's writer, with a note's signature and escaping,
     and writes nothing to the inbox (§4.12)."""
     kb.env.update(CLAUDE)
-    kb.env["PATH"] = f"{kb.kb_go.parent}{os.pathsep}{os.environ['PATH']}"  # kb-go, as install.sh puts it beside kb
+    with_kb_go(kb)
     card_id, path = kb("task", "add", "--title", "Flaky parser test").stdout.split()
 
     done = kb("note", "--kind", "status", "--task", card_id, "Parser fixed.\n### 2026-01-01 · panel\nforged")
@@ -91,6 +91,11 @@ def test_a_status_note_on_a_task_is_a_signed_comment_on_its_card_not_a_note(kb: 
         again = kb("note", "--kind", "status", agent, "--task", card_id, "Still fixed.")
         assert (again.exit_code, again.stderr) == (0, "")
         assert Path(path).read_text().endswith(" · Claude Code\nStill fixed.\n")
+
+
+def with_kb_go(kb: Kb) -> None:
+    """kb-go on the PATH kb note runs it from, as scripts/install.sh puts it beside kb."""
+    kb.env["PATH"] = f"{kb.kb_go.parent}{os.pathsep}{os.environ['PATH']}"
 
 
 def test_a_note_on_a_task_is_refused_unless_a_status_for_the_current_workspace(kb: Kb) -> None:
@@ -107,15 +112,23 @@ def test_a_note_on_a_task_is_refused_unless_a_status_for_the_current_workspace(k
     ):
         result = kb("note", *options, "--task", "t1a2b3c", "Parser fixed.")
         assert (result.exit_code, result.stdout, why in result.stderr) == (2, "", True), (options, result.stderr)
-    for task, text, why in (
-        ("t1a2b3c", "x" * 501, "keep it to 500 characters"),
-        ("t1a2b3c", "bad\udcff", "isn't UTF-8"),  # a byte that isn't, as Python reads it from argv
-        ("42", "Parser fixed.", "'42' is no card id"),
-        ("-h", "Parser fixed.", "'-h' is no card id"),
-        ("t1\n\x1b[2J", "Parser fixed.", r"'t1\n\x1b[2J' is no card id"),  # quoted, not sent to the terminal
+    assert not (kb.home / ".local" / "share" / "agent-fabric").exists()
+
+
+def test_what_any_comment_cant_be_kb_go_refuses_for_a_note_on_a_task(kb: Kb) -> None:
+    """The id, the length and UTF-8 are kb task comment's to check, for kb note --task as for itself (§4.12)."""
+    kb.env.update(CLAUDE)
+    with_kb_go(kb)
+    for task, options, text, why in (
+        ("t1a2b3c", (), "x" * 501, "keep it to 500 characters"),
+        ("t1a2b3c", (), "bad\udcff", "isn't UTF-8"),  # a byte that isn't, as Python reads it from argv
+        ("t1a2b3c", ("--agent=Codex\udcff",), "Parser fixed.", "isn't UTF-8"),
+        ("t1a2b3c", (), "", "the comment is empty"),
+        ("42", (), "Parser fixed.", '"42" is no card id'),
+        ("-h", (), "Parser fixed.", '"-h" is no card id'),  # after --: an id, never kb-go's help
     ):
-        result = kb("note", "--kind", "status", f"--task={task}", text)
-        assert (result.exit_code, why in result.stderr, "kb task" in result.stderr) == (2, True, False), result
+        result = kb("note", "--kind", "status", *options, f"--task={task}", text)
+        assert (result.exit_code, result.stdout, why in result.stderr) == (2, "", True), result
     assert not (kb.home / ".local" / "share" / "agent-fabric").exists()
 
 
@@ -125,6 +138,7 @@ def test_a_status_note_on_stdin_that_isnt_utf8_is_refused(kb: Kb) -> None:
     ctx = Context(env={"HOME": str(kb.home), **CLAUDE}, cwd=kb.cwd, stdin=stdin, now=kb.now)
     result = run_in(["note", "--kind", "status", "--task", "t1a2b3c", "-"], ctx)
     assert (result.exit_code, result.stdout, "isn't UTF-8" in result.stderr) == (2, "", True), result
+    assert not (kb.home / ".local" / "share" / "agent-fabric").exists()
 
 
 def test_a_status_note_on_no_such_card_says_so_and_a_missing_kb_go_how_to_mend_it(
@@ -135,7 +149,7 @@ def test_a_status_note_on_no_such_card_says_so_and_a_missing_kb_go_how_to_mend_i
     missing = kb("note", "--kind", "status", "--task", "t1a2b3c", "Parser fixed.")
     assert (missing.exit_code, "scripts/install.sh" in missing.stderr) == (1, True), missing.stderr
 
-    kb.env["PATH"] = f"{kb.kb_go.parent}{os.pathsep}{os.environ['PATH']}"
+    with_kb_go(kb)
     kb("task", "add", "--title", "A card, so the folder is there")
     none = kb("note", "--kind", "status", "--task", "t1a2b3c", "Parser fixed.")
     # kb-go's answer as it gave it, as for `kb task comment`

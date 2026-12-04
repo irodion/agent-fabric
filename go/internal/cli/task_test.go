@@ -43,7 +43,7 @@ if [ "$1 $2" = "loopcard --" ]; then
   exit
 fi
 if [ "$1" = sign ]; then
-  agent="${2#--agent=}"  # kb-go gives it as one word, so a value starting with - stays its value
+  agent="${2#--agent=}"
   if [ "$agent" = panel ]; then echo "kb: panel signs the board's comments" >&2; exit 2; fi
   if [ -n "$agent" ]; then printf '{"name": "%s", "from": "flag"}\n' "$agent"; else echo '{"name": "Codex", "from": "env", "session": "s1"}'; fi
   exit
