@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os/exec"
 	"path"
@@ -24,14 +25,17 @@ import (
 
 	"github.com/irodion/agent-fabric/go/internal/index"
 	"github.com/irodion/agent-fabric/go/internal/pages"
+	"github.com/irodion/agent-fabric/go/internal/paths"
 )
 
 // Context is what the server works through: the `kb` that answers what Go doesn't read yet, the folder whose
 // project the tools default to, and the clock, which tests fix.
 type Context struct {
-	KB  string // the Python kb, beside kb-go once installed (docs/design.md §6)
-	Cwd string
-	Now func() time.Time // nil: time.Now
+	KB    string // the Python kb, beside kb-go once installed (docs/design.md §6)
+	Cwd   string
+	Now   func() time.Time // nil: time.Now
+	Env   paths.Env        // what a project id is shown against (~); nil where no command needs it
+	Stdin io.Reader        // what `kb task` reads a description or comment from, with -
 }
 
 // age is `since` as kb inbox takes it: days or hours back.
@@ -479,6 +483,7 @@ func untrusted(header, kind, text string) string {
 type workspace struct {
 	Pages   []string          `json:"pages"`
 	Index   string            `json:"index"`
+	Tasks   string            `json:"tasks"`
 	Project map[string]string `json:"project"`
 }
 

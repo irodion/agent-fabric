@@ -28,6 +28,7 @@ type Entry struct {
 	ID          string
 	Card        *Card
 	Problem     string // "": none; else "unreadable: …" or "refused: …"
+	Text        string // the card's file as read, where it passed the check
 	Attachments []Attachment
 }
 
@@ -131,12 +132,12 @@ func (s Store) entry(root *os.File, id string) (Entry, error) {
 		return entry, err
 	}
 	defer folder.Close()
-	card, err := readCard(folder, id)
+	card, text, err := readCard(folder, id)
 	if err != nil {
 		entry.Problem = problem(err)
 		return entry, nil
 	}
-	entry.Card = &card
+	entry.Card, entry.Text = &card, text
 	entry.Attachments = attachments(folder)
 	return entry, nil
 }
@@ -152,20 +153,22 @@ func problem(err error) string {
 	return "unreadable: " + err.Error()
 }
 
-func readCard(folder *os.File, id string) (Card, error) {
+// readCard reads and checks a card's file, giving it as read too.
+func readCard(folder *os.File, id string) (Card, string, error) {
 	file, err := openFile(folder, cardFile, unix.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Card{}, unreadable("no %s", cardFile)
+		return Card{}, "", unreadable("no %s", cardFile)
 	}
 	if err != nil {
-		return Card{}, err
+		return Card{}, "", err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return Card{}, err
+		return Card{}, "", err
 	}
-	return Parse(id, string(data))
+	card, err := Parse(id, string(data))
+	return card, string(data), err
 }
 
 // attachments are the files beside the card whose names pass the check, each with why kb refuses it, if it does;
@@ -277,19 +280,11 @@ func isControl(r rune) bool {
 // update rewrites a card under its lock, as change gives it: a card kb can't read or refuses isn't written.
 func (s Store) update(id string, change func(string) (string, error)) error {
 	return s.locked(id, func(folder *os.File) error {
-		file, err := openFile(folder, cardFile, unix.O_RDONLY, 0)
+		_, before, err := readCard(folder, id)
 		if err != nil {
 			return writeRefused(id, err)
 		}
-		data, err := io.ReadAll(file)
-		file.Close()
-		if err != nil {
-			return err
-		}
-		if _, err := Parse(id, string(data)); err != nil {
-			return writeRefused(id, err)
-		}
-		text, err := change(string(data))
+		text, err := change(before)
 		if err != nil {
 			return err
 		}
@@ -312,7 +307,7 @@ func (s Store) Attach(id string, source *os.File, name string) (string, error) {
 	}
 	var taken string
 	err := s.locked(id, func(folder *os.File) error {
-		if _, err := readCard(folder, id); err != nil {
+		if _, _, err := readCard(folder, id); err != nil {
 			return writeRefused(id, err)
 		}
 		stem, ext := splitExt(name)
