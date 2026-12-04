@@ -13,6 +13,8 @@ SKILL = (files("agent_fabric") / "skills" / "kb-note" / "SKILL.md").read_text()
 SYNC_OFF = "Copilot CLI's session sync is off"
 SYNC_ON = "remoteExport isn't false, so Copilot CLI syncs sessions to your GitHub account"
 TURN_SYNC_OFF = 'Set "remoteExport": false in ~/.copilot/settings.json (a false in config.json is ignored)'
+# The default workspace's folders on a write list, as kb doctor --fix writes them.
+INBOX, TASKS = "~/.local/share/agent-fabric/inbox", "~/.local/share/agent-fabric/tasks"
 
 
 def a_command(path: Path) -> Path:
@@ -77,7 +79,9 @@ def uses_claude_code(kb: Kb) -> None:
 
 
 def make_inbox(kb: Kb) -> None:
-    (kb.home / ".local" / "share" / "agent-fabric" / "inbox").mkdir(parents=True)
+    """The default workspace's folders that agents write: its inbox and its task cards (§4.12)."""
+    for folder in ("inbox", "tasks"):
+        (kb.home / ".local" / "share" / "agent-fabric" / folder).mkdir(parents=True)
 
 
 def copilot_file(kb: Kb, name: str, text: str) -> None:
@@ -113,7 +117,7 @@ def test_doctor_is_happy_with_a_writable_inbox_and_matching_skills(kb: Kb) -> No
     claude_settings(
         kb,
         {
-            "sandbox": {"filesystem": {"allowWrite": ["~/.local/share/agent-fabric/inbox"]}},
+            "sandbox": {"filesystem": {"allowWrite": [INBOX, TASKS]}},
             "hooks": hook_groups("claude-code"),
         },
     )
@@ -124,18 +128,19 @@ def test_doctor_is_happy_with_a_writable_inbox_and_matching_skills(kb: Kb) -> No
     checks = [
         ("kb", "~/.local/bin/kb", "on PATH"),
         ("inbox", "~/.local/share/agent-fabric/inbox", "writable"),
+        ("tasks", "~/.local/share/agent-fabric/tasks", "writable"),
         ("skill", "~/.claude/skills/kb-note/SKILL.md", "for Claude Code and Cursor CLI"),
         ("skill", "~/.agents/skills/kb-note/SKILL.md", "for Codex and Copilot CLI"),
-        ("sandbox", "~/.claude/settings.json", "Claude Code can write the inbox"),
-        ("sandbox", "~/.codex/config.toml", "Codex can write the inbox"),
+        ("sandbox", "~/.claude/settings.json", "Claude Code can write the inbox and tasks"),
+        ("sandbox", "~/.codex/config.toml", "Codex can write the inbox and tasks"),
         ("hooks", "~/.claude/settings.json", "start and stop; hasn't run yet"),
         ("hooks", "~/.codex/hooks.json", "start and stop, approved in Codex; hasn't run yet"),
     ]
     assert (result.exit_code, result.stdout.splitlines()[0], report(result.stdout)) == (
         0,
-        "summary: all 8 checks ok; nothing to do",
+        "summary: all 9 checks ok; nothing to do",
         {
-            "summary": "all 8 checks ok; nothing to do",
+            "summary": "all 9 checks ok; nothing to do",
             "checks": [{"status": "ok", "check": c, "path": p, "detail": d} for c, p, d in checks],
             "next": [],
         },
@@ -247,6 +252,31 @@ def test_doctor_checks_the_skills_folder_copilot_or_cursor_reads_when_alone(
     assert (result.exit_code, rows(result.stdout, "skill")) == (1, [("missing", skill, readers)])
 
 
+def test_doctor_has_a_row_for_the_tasks_folder_and_fix_creates_it(kb: Kb) -> None:
+    """A sandbox only grants writes to a folder that exists, so --fix makes it as it makes the inbox (§4.12)."""
+    tasks = "~/.local/share/agent-fabric/tasks"
+    assert rows(kb("doctor").stdout, "tasks") == [
+        ("missing", tasks, "a sandbox can only grant writes to a folder that exists")
+    ]
+    assert rows(kb("doctor", "--fix").stdout, "tasks") == [("fixed", tasks, "created")]
+    assert (kb.home / ".local" / "share" / "agent-fabric" / "tasks").is_dir()
+    assert rows(kb("doctor").stdout, "tasks") == [("ok", tasks, "writable")]
+
+
+def test_fix_puts_the_tasks_folder_on_the_sandboxes_write_lists_beside_the_inbox(kb: Kb) -> None:
+    uses_claude_code(kb)
+    codex = codex_config(kb, "")
+    kb("doctor", "--fix")
+    data = kb.home / ".local" / "share" / "agent-fabric"
+    allow = json.loads((kb.home / ".claude" / "settings.json").read_text())["sandbox"]["filesystem"]["allowWrite"]
+    assert allow == ["~/.local/share/agent-fabric/inbox", "~/.local/share/agent-fabric/tasks"]
+    assert f'writable_roots = ["{data / "inbox"}", "{data / "tasks"}"]' in codex.read_text()
+    assert rows(kb("doctor").stdout, "sandbox") == [
+        ("ok", "~/.claude/settings.json", "Claude Code can write the inbox and tasks"),
+        ("ok", "~/.codex/config.toml", "Codex can write the inbox and tasks"),
+    ]
+
+
 def test_doctor_reports_that_claude_codes_sandbox_cannot_write_the_inbox(kb: Kb) -> None:
     make_inbox(kb)
     install_skill(kb, ".claude")
@@ -256,8 +286,20 @@ def test_doctor_reports_that_claude_codes_sandbox_cannot_write_the_inbox(kb: Kb)
 
     assert (result.exit_code, rows(result.stdout, "sandbox")) == (
         1,
-        [("missing", "~/.claude/settings.json", "the inbox is not in sandbox.filesystem.allowWrite")],
+        [("missing", "~/.claude/settings.json", "the inbox and tasks are not in sandbox.filesystem.allowWrite")],
     )
+
+
+def test_an_earlier_kbs_write_list_gets_the_tasks_folder_beside_its_inbox(kb: Kb) -> None:
+    make_inbox(kb)
+    path = claude_settings(kb, {"sandbox": {"filesystem": {"allowWrite": [INBOX]}}})
+    assert rows(kb("doctor").stdout, "sandbox") == [
+        ("missing", "~/.claude/settings.json", "tasks is not in sandbox.filesystem.allowWrite")
+    ]
+    assert rows(kb("doctor", "--fix").stdout, "sandbox") == [
+        ("fixed", "~/.claude/settings.json", f"added {TASKS} to sandbox.filesystem.allowWrite")
+    ]
+    assert json.loads(path.read_text())["sandbox"]["filesystem"]["allowWrite"] == [INBOX, TASKS]
 
 
 def test_fix_adds_the_inbox_to_claude_codes_sandbox_and_keeps_the_other_settings(kb: Kb) -> None:
@@ -277,14 +319,14 @@ def test_fix_adds_the_inbox_to_claude_codes_sandbox_and_keeps_the_other_settings
             (
                 "fixed",
                 "~/.claude/settings.json",
-                "added ~/.local/share/agent-fabric/inbox to sandbox.filesystem.allowWrite",
+                f"added {INBOX}, {TASKS} to sandbox.filesystem.allowWrite",
             )
         ],
         {
             "permissions": {"allow": ["Bash(tuicr review list *)"]},
             "sandbox": {
                 "enabled": True,
-                "filesystem": {"allowWrite": ["~/.local/share/tuicr", "~/.local/share/agent-fabric/inbox"]},
+                "filesystem": {"allowWrite": ["~/.local/share/tuicr", INBOX, TASKS]},
             },
             "hooks": hook_groups("claude-code"),
         },
@@ -300,7 +342,13 @@ def test_doctor_reports_that_codexs_sandbox_cannot_write_the_inbox(kb: Kb) -> No
 
     assert (result.exit_code, rows(result.stdout, "sandbox")) == (
         1,
-        [("missing", "~/.codex/config.toml", "the inbox is not in sandbox_workspace_write.writable_roots")],
+        [
+            (
+                "missing",
+                "~/.codex/config.toml",
+                "the inbox and tasks are not in sandbox_workspace_write.writable_roots",
+            )
+        ],
     )
 
 
@@ -308,13 +356,14 @@ def test_fix_adds_a_write_table_for_the_inbox_to_codexs_config_and_keeps_the_res
     make_inbox(kb)
     path = codex_config(kb, '# my settings\n[tui]\nscreen_reader_detection_done = true\n\n[tui.nux]\n"m" = 1\n')
     inbox = kb.home / ".local" / "share" / "agent-fabric" / "inbox"
+    tasks = inbox.parent / "tasks"
 
     fixed = rows(kb("doctor", "--fix").stdout, "sandbox")[-1]
 
     assert (fixed, path.read_text()) == (
-        ("fixed", "~/.codex/config.toml", f"added {inbox} to sandbox_workspace_write.writable_roots"),
+        ("fixed", "~/.codex/config.toml", f"added {inbox}, {tasks} to sandbox_workspace_write.writable_roots"),
         '# my settings\n[tui]\nscreen_reader_detection_done = true\n\n[tui.nux]\n"m" = 1\n'
-        f'\n[sandbox_workspace_write]\nwritable_roots = ["{inbox}"]\n',
+        f'\n[sandbox_workspace_write]\nwritable_roots = ["{inbox}", "{tasks}"]\n',
     )
 
 
@@ -322,11 +371,12 @@ def test_fix_adds_writable_roots_under_codexs_existing_write_table(kb: Kb) -> No
     make_inbox(kb)
     path = codex_config(kb, "[sandbox_workspace_write]  # writes\nnetwork_access = true\n\n[tui]\nx = 1\n")
     inbox = kb.home / ".local" / "share" / "agent-fabric" / "inbox"
+    roots = f'writable_roots = ["{inbox}", "{inbox.parent / "tasks"}"]'
 
     kb("doctor", "--fix")
 
     assert path.read_text() == (
-        f'[sandbox_workspace_write]  # writes\nwritable_roots = ["{inbox}"]\nnetwork_access = true\n\n[tui]\nx = 1\n'
+        f"[sandbox_workspace_write]  # writes\n{roots}\nnetwork_access = true\n\n[tui]\nx = 1\n"
     )
 
 
@@ -342,7 +392,7 @@ def test_fix_leaves_codexs_existing_writable_roots_for_the_user_to_extend(kb: Kb
         (
             "problem",
             "~/.codex/config.toml",
-            "kb can't add the inbox to sandbox_workspace_write.writable_roots without changing other lines",
+            "kb can't add the inbox and tasks to sandbox_workspace_write.writable_roots without changing other lines",
         ),
         config,
     )
@@ -416,7 +466,7 @@ def test_doctor_checks_claude_codes_sandbox_before_it_has_a_settings_file(kb: Kb
     (kb.home / ".claude.json").write_text("{}")
 
     assert rows(kb("doctor").stdout, "sandbox") == [
-        ("missing", "~/.claude/settings.json", "the inbox is not in sandbox.filesystem.allowWrite")
+        ("missing", "~/.claude/settings.json", "the inbox and tasks are not in sandbox.filesystem.allowWrite")
     ]
 
 
@@ -451,8 +501,8 @@ def test_doctor_accepts_a_write_list_entry_for_a_folder_that_holds_the_inbox(kb:
     codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{kb.home}/.local/share/"]\n')
 
     assert rows(kb("doctor").stdout, "sandbox") == [
-        ("ok", "~/.claude/settings.json", "Claude Code can write the inbox"),
-        ("ok", "~/.codex/config.toml", "Codex can write the inbox"),
+        ("ok", "~/.claude/settings.json", "Claude Code can write the inbox and tasks"),
+        ("ok", "~/.codex/config.toml", "Codex can write the inbox and tasks"),
     ]
 
 
@@ -475,7 +525,8 @@ def test_fix_keeps_the_line_endings_of_codexs_config(kb: Kb, before: bytes, afte
 
     kb("doctor", "--fix")
 
-    assert path.read_bytes() == after.replace(b"{line}", f'writable_roots = ["{inbox}"]'.encode())
+    line = f'writable_roots = ["{inbox}", "{inbox.parent / "tasks"}"]'
+    assert path.read_bytes() == after.replace(b"{line}", line.encode())
 
 
 def test_fix_follows_claude_config_dir(kb: Kb) -> None:
@@ -486,14 +537,14 @@ def test_fix_follows_claude_config_dir(kb: Kb) -> None:
 
     result = kb("doctor", "--fix")
 
-    assert (all_rows(result.stdout)[2:], (kb.home / ".claude").exists()) == (
+    assert (all_rows(result.stdout)[3:], (kb.home / ".claude").exists()) == (
         [
             ("fixed", "skill", "~/.claude-work/skills/kb-note/SKILL.md", "added for Claude Code"),
             (
                 "fixed",
                 "sandbox",
                 "~/.claude-work/settings.json",
-                "added ~/.local/share/agent-fabric/inbox to sandbox.filesystem.allowWrite",
+                f"added {INBOX}, {TASKS} to sandbox.filesystem.allowWrite",
             ),
             ("fixed", "hooks", "~/.claude-work/settings.json", "installed start and stop"),
         ],
@@ -517,14 +568,15 @@ def test_fix_follows_codex_home(kb: Kb) -> None:
 
     result = kb("doctor", "--fix")
 
-    assert (all_rows(result.stdout)[2:], (kb.home / ".codex").exists()) == (
+    data = kb.home / ".local" / "share" / "agent-fabric"
+    assert (all_rows(result.stdout)[3:], (kb.home / ".codex").exists()) == (
         [
             ("fixed", "skill", "~/.agents/skills/kb-note/SKILL.md", "added for Codex and Copilot CLI"),
             (
                 "fixed",
                 "sandbox",
                 "~/.config/codex/config.toml",
-                f"added {kb.home}/.local/share/agent-fabric/inbox to sandbox_workspace_write.writable_roots",
+                f"added {data / 'inbox'}, {data / 'tasks'} to sandbox_workspace_write.writable_roots",
             ),
             ("fixed", "hooks", "~/.config/codex/hooks.json", "installed start and stop"),
         ],
@@ -590,7 +642,7 @@ def test_with_copilot_home_copilot_gets_its_own_copy(kb: Kb) -> None:
     copilot_home.mkdir(parents=True)
     kb.env["COPILOT_HOME"] = str(copilot_home)
 
-    assert all_rows(kb("doctor").stdout)[2:] == [
+    assert all_rows(kb("doctor").stdout)[3:] == [
         ("missing", "skill", "~/.config/copilot/skills/kb-note/SKILL.md", "for Copilot CLI"),
         ("missing", "hooks", "~/.config/copilot/hooks/kb.json", "start and stop missing"),
         ("problem", "sync", "~/.config/copilot/settings.json", SYNC_ON),
@@ -654,7 +706,8 @@ def test_fix_installs_kbs_hooks_for_codex_and_says_to_approve_them(kb: Kb) -> No
 def codex_with_hooks(kb: Kb, state: str, hooks: object | None = None) -> None:
     """Codex set up but for its hooks: kb's in hooks.json, and `state` as it recorded in config.toml on approving."""
     install_skill(kb, ".agents")
-    codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{kb.home}/.local/share/agent-fabric/inbox"]\n\n')
+    data = kb.home / ".local" / "share" / "agent-fabric"
+    codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{data / "inbox"}", "{data / "tasks"}"]\n\n')
     with (kb.home / ".codex" / "config.toml").open("a") as config:
         config.write(state.replace("<hooks.json>", str(kb.home / ".codex" / "hooks.json")))
     (kb.home / ".codex" / "hooks.json").write_text(json.dumps({"hooks": hooks or hook_groups("codex")}))
@@ -1163,7 +1216,8 @@ def test_doctor_says_to_edit_by_hand_a_codex_config_fix_cannot_extend(kb: Kb, co
             (
                 "problem",
                 "~/.codex/config.toml",
-                "kb can't add the inbox to sandbox_workspace_write.writable_roots without changing other lines",
+                "kb can't add the inbox and tasks to sandbox_workspace_write.writable_roots without changing other "
+                "lines",
             )
         ],
     )
@@ -1183,7 +1237,7 @@ def test_doctor_tells_the_user_to_run_fix_for_what_fix_can_fix(kb: Kb) -> None:
     result = report(kb("doctor").stdout)
 
     assert (result["summary"], result["next"], result["help"]) == (
-        "3 of 5 checks need fixing: 3 by kb doctor --fix",
+        "3 of 6 checks need fixing: 3 by kb doctor --fix",
         [{"by": "user", "step": RUN_FIX}],
         HELP,
     )
@@ -1198,7 +1252,11 @@ def test_doctor_gives_a_by_hand_step_for_each_problem(kb: Kb) -> None:
 
     assert result["next"] == [
         {"by": "user", "step": RUN_FIX},
-        {"by": "user", "step": f"Add {inbox} to sandbox_workspace_write.writable_roots in ~/.codex/config.toml"},
+        {
+            "by": "user",
+            "step": f"Add {inbox}, {inbox.parent / 'tasks'} to sandbox_workspace_write.writable_roots in "
+            "~/.codex/config.toml",
+        },
     ]
 
 

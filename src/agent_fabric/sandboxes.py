@@ -67,9 +67,20 @@ def _claude_roots(settings: Any) -> list[str]:
     return _paths(node.setdefault("allowWrite", []), CLAUDE_KEY)
 
 
-def _named(missing: list[Path], inboxes: list[Path], env: Mapping[str, str]) -> str:
-    """The inboxes a write list lacks, for a message: "the inbox" where there's only one."""
-    return "the inbox" if len(inboxes) == 1 else ", ".join(tilde(inbox, env) for inbox in missing)
+# Each workspace's folders that agents write, in pairs: its inbox, then its task cards (docs/design.md §4.12).
+PER_WORKSPACE = 2
+
+
+def _all(folders: list[Path]) -> str:
+    """Every folder a write list should hold, for a message."""
+    return "the inbox and tasks" if len(folders) <= PER_WORKSPACE else "every inbox and tasks folder"
+
+
+def _named(missing: list[Path], folders: list[Path], env: Mapping[str, str]) -> str:
+    """The folders a write list lacks, for a message: by what they are where there's one workspace."""
+    if len(folders) <= PER_WORKSPACE:
+        return " and ".join("the inbox" if folder == folders[0] else "tasks" for folder in missing)
+    return ", ".join(tilde(folder, env) for folder in missing)
 
 
 def claude_code(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
@@ -84,9 +95,7 @@ def claude_code(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix:
     # `~/` is the home folder, `/` absolute
     missing = [inbox for inbox in inboxes if not any(inbox.is_relative_to(expand(root, env)) for root in roots)]
     if not missing:
-        return Row(
-            "ok", "sandbox", shown, f"Claude Code can write {'the inbox' if len(inboxes) == 1 else 'every inbox'}"
-        )
+        return Row("ok", "sandbox", shown, f"Claude Code can write {_all(inboxes)}")
     if not fix:
         verb = "is" if len(missing) == 1 else "are"
         return Row("missing", "sandbox", shown, f"{_named(missing, inboxes, env)} {verb} not in {CLAUDE_KEY}")
@@ -145,7 +154,7 @@ def codex(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool)
         return cant_read("sandbox", shown, e)
     missing = _codex_missing(table, inboxes)
     if not missing:
-        return Row("ok", "sandbox", shown, f"Codex can write {'the inbox' if len(inboxes) == 1 else 'every inbox'}")
+        return Row("ok", "sandbox", shown, f"Codex can write {_all(inboxes)}")
     named = _named(missing, inboxes, env)
     new = _codex_edit(text, table, missing)  # first, so that without `fix` it says what `fix` would do
     if new is None:

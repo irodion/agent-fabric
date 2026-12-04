@@ -124,19 +124,20 @@ def _on_path(env: Mapping[str, str]) -> Row:
     return Row("ok", "kb", shown, "on PATH")
 
 
-def _inbox(inbox: Path, env: Mapping[str, str], *, fix: bool) -> Row:
-    shown = tilde(inbox, env)
-    if not _writable(inbox):
-        return Row("problem", "inbox", shown, "not writable")
-    if inbox.is_dir():
-        return Row("ok", "inbox", shown, "writable")
+def _writable_folder(check: str, folder: Path, env: Mapping[str, str], *, fix: bool) -> Row:
+    """A folder agents write from their sandboxes: a workspace's inbox, or its task cards (docs/design.md §4.12)."""
+    shown = tilde(folder, env)
+    if not _writable(folder):
+        return Row("problem", check, shown, "not writable")
+    if folder.is_dir():
+        return Row("ok", check, shown, "writable")
     if not fix:
-        return Row("missing", "inbox", shown, "a sandbox can only grant writes to a folder that exists")
+        return Row("missing", check, shown, "a sandbox can only grant writes to a folder that exists")
     try:
-        inbox.mkdir(parents=True)
+        folder.mkdir(parents=True)
     except OSError as e:
-        return Row("problem", "inbox", shown, f"can't create it ({e.strerror or e})")
-    return Row("fixed", "inbox", shown, "created")
+        return Row("problem", check, shown, f"can't create it ({e.strerror or e})")
+    return Row("fixed", check, shown, "created")
 
 
 @dataclass(frozen=True)
@@ -354,7 +355,11 @@ def doctor(
     rows = [
         _on_path(env),
         *rows,
-        *(_inbox(workspace.inbox(env), env, fix=fix) for workspace in workspaces),
+        *(
+            _writable_folder(check, folder, env, fix=fix)
+            for workspace in workspaces
+            for check, folder in (("inbox", workspace.inbox(env)), ("tasks", workspace.tasks(env)))
+        ),
         *_skills(skill_folders(found), env, fix=fix),
         *_old_copy(found, env, fix=fix),
     ]
@@ -366,7 +371,8 @@ def doctor(
     broken = set()
     for installed, check, settings in sandboxes:
         if installed:
-            rows.append(row := check(settings, [workspace.inbox(env) for workspace in workspaces], env, fix=fix))
+            folders = [folder for workspace in workspaces for folder in (workspace.inbox(env), workspace.tasks(env))]
+            rows.append(row := check(settings, folders, env, fix=fix))
             if row.status == "problem":
                 broken.add(settings)
     hooks_files = (
