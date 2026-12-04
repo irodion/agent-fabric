@@ -382,22 +382,19 @@ def doctor(
     )
     write: list[tuple[str, Path]] = []
     left: list[Path] = []
-    links: list[Path] = []
     for workspace in workspaces:
         write.append(("inbox", workspace.inbox(env)))
         tasks = workspace.tasks(env)
-        if link := _linked(tasks):
+        if _linked(tasks):
             left.append(tasks)
-            links.append(link)
         else:
             write.append(("tasks", tasks))
-    folders = Folders(write, left, links)
+    folders = Folders(write, left)
     broken = set()
     for installed, check, settings in sandboxes:
         if installed:
-            checked = check(settings, folders, env, fix=fix)
-            rows += checked
-            if checked[0].status == "problem":  # the file's own; a linked entry's row leaves the file editable
+            rows.append(row := check(settings, folders, env, fix=fix))
+            if row.status == "problem":
                 broken.add(settings)
     hooks_files = (
         (found.has_claude, found.claude / "settings.json", "claude-code"),

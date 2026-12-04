@@ -1730,9 +1730,8 @@ Reproduced with --count 50.
   per card, its id, lane, title and project, and a card kb can't read or refuses whatever the filters. `kb task add`
   makes `tasks/` where `kb doctor --fix` hasn't, which works only outside a sandbox; neither `tasks/` nor the
   `.fabric/` above it may be a link. `kb doctor` holds to the same rule for the sandboxes: such a tasks folder gets
-  a problem row and stays off the write lists, and a list entry at or under the link is a problem with the step to
-  take it out. An entry that holds the link, such as the workspace root, is the user's own grant. An inbox is as
-  before: `kb note` follows a link (§11). `--fix` extends the `writable_roots` line an earlier kb wrote with the inbox
+  a problem row and stays off the write lists. Entries already on a list aren't audited for links, and an inbox is
+  as before: `kb note` follows a link (§11). `--fix` extends the `writable_roots` line an earlier kb wrote with the inbox
   alone, and leaves a list with the user's own roots to them. A heading is escaped inside a code fence too, where
   it shows its backslash: kb splits a card by lines, not markdown, so an unclosed fence can't hide a heading from
   it. Each open under `tasks/` is
@@ -2128,6 +2127,8 @@ Open (2026-11-04):
 - A workspace root's inbox under a `.fabric/` that is a symbolic link (2026-12-04). An agent at the root can make
   that link, and `kb note` and `kb doctor` follow it, so the inbox's write-list entry reaches where it leads. The
   tasks folder is refused there (§4.12); whether the inbox should be too, with `kb note` refusing the link, is open.
+  So is whether `kb doctor` should flag write-list entries already there that lead through a link: three review
+  rounds of path checks each missed a spelling (`..`, `~`, a linked ancestor) or flagged the user's own grants.
 
 Open (2026-11-12), from the first ten days of a real inbox: 43 notes in four projects. The notes were specific and
 checkable, only one was filler, and 9 resolved an earlier one, two of them correcting it with new measurements.
