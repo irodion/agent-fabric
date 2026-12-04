@@ -71,11 +71,12 @@ def _claude_roots(settings: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class Folders:
-    """The folders a write list should hold, each with what it is ("inbox" or "tasks", docs/design.md §4.12), and
-    the tasks folders it must not, linked ones, where an agent could write through the link."""
+    """The folders a write list should hold, each with what it is ("inbox" or "tasks", docs/design.md §4.12); the
+    ones kb leaves off, as they are at or under a symbolic link an agent could write through; and those links."""
 
     write: list[tuple[str, Path]]
-    linked: list[Path]
+    left: list[Path]
+    links: list[Path]
 
     @property
     def paths(self) -> list[Path]:
@@ -84,16 +85,21 @@ class Folders:
     @property
     def ours(self) -> list[Path]:
         """Every folder kb gives agents, or would: a list of these alone is kb's to extend."""
-        return self.paths + self.linked
+        return self.paths + self.left
 
-    def flag(self, row: Row, roots: list[Path], agent: str, key: str) -> list[Row]:
-        """The check's row, and a problem row of its own where the list names a linked folder, which kb leaves to
-        the user to take out; the check's row stays as it is, so what --fix can add is still counted as such."""
-        through = [folder for folder in self.linked if folder in roots]
+    def flag(self, row: Row, roots: list[tuple[str, Path]], agent: str, key: str) -> list[Row]:
+        """The check's row, and a problem row of its own for the list's entries, as written, that let an agent write
+        through one of the links: the link itself, a folder in it, or one that holds it. kb leaves those to the user
+        to take out; the check's row stays as it is, so what --fix can add is still counted as such."""
+        through = [
+            raw
+            for raw, root in roots
+            if any(link.is_relative_to(root) or root.is_relative_to(link) for link in self.links)
+        ]
         if not through:
             return [row]
-        listed = ", ".join(str(folder) for folder in through)
-        detail = f"{agent} can write {listed}, a symbolic link kb task won't follow, and an agent could write through"
+        listed = ", ".join(through)
+        detail = f"{agent} can write {listed}, through a symbolic link kb won't let agents write through"
         return [row, Row("problem", "sandbox", row.path, detail, step=f"Remove {listed} from {key} in {row.path}")]
 
     def one_workspace(self) -> bool:
@@ -104,7 +110,8 @@ class Folders:
         kinds = list(dict.fromkeys(what for what, _ in self.write))
         if self.one_workspace():
             return " and ".join("the inbox" if what == "inbox" else what for what in kinds)
-        return "every " + " and ".join("inbox" if what == "inbox" else "tasks folder" for what in kinds)
+        but = f", but {len(self.left)} under a symbolic link" if self.left else ""
+        return "every " + " and ".join("inbox" if what == "inbox" else "tasks folder" for what in kinds) + but
 
     def named(self, missing: list[Path], env: Mapping[str, str]) -> str:
         """The folders a list lacks, for a message: by what they are where there's one workspace."""
@@ -120,8 +127,10 @@ def claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bo
     return folders.flag(row, roots, "Claude Code", CLAUDE_KEY)
 
 
-def _claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> tuple[Row, list[Path]]:
-    """The check's row, and the folders the list names, as read."""
+def _claude_code(
+    path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool
+) -> tuple[Row, list[tuple[str, Path]]]:
+    """The check's row, and the list's entries as read: each as written, and the folder it names."""
     home = Path(env["HOME"])
     shown = tilde(path, env)
     try:
@@ -130,20 +139,20 @@ def _claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: b
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e), []
     # `~/` is the home folder, `/` absolute
-    expanded = [expand(root, env) for root in roots]
-    missing = [folder for folder in folders.paths if not any(folder.is_relative_to(root) for root in expanded)]
+    read = [(root, expand(root, env)) for root in roots]
+    missing = [folder for folder in folders.paths if not any(folder.is_relative_to(root) for _, root in read)]
     if not missing:
-        return Row("ok", "sandbox", shown, f"Claude Code can write {folders.all()}"), expanded
+        return Row("ok", "sandbox", shown, f"Claude Code can write {folders.all()}"), read
     if not fix:
         verb = "is" if len(missing) == 1 else "are"
-        return Row("missing", "sandbox", shown, f"{folders.named(missing, env)} {verb} not in {CLAUDE_KEY}"), expanded
+        return Row("missing", "sandbox", shown, f"{folders.named(missing, env)} {verb} not in {CLAUDE_KEY}"), read
     entries = [f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder) for folder in missing]
     roots += entries
     try:
         replace_file(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
     except OSError as e:
-        return cant_write("sandbox", shown, e), expanded
-    return Row("fixed", "sandbox", shown, f"added {', '.join(entries)} to {CLAUDE_KEY}"), expanded
+        return cant_write("sandbox", shown, e), read
+    return Row("fixed", "sandbox", shown, f"added {', '.join(entries)} to {CLAUDE_KEY}"), read
 
 
 def _codex_table(text: str) -> dict[str, Any] | None:
@@ -214,16 +223,15 @@ def codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) ->
     return folders.flag(row, roots, "Codex", CODEX_KEY)
 
 
-def _codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> tuple[Row, list[Path]]:
-    """The check's row, and the folders the list names, as read."""
+def _codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> tuple[Row, list[tuple[str, Path]]]:
+    """The check's row, and the list's entries as read: each as written, and the folder it names."""
     shown = tilde(path, env)
     try:
         text = path.read_bytes().decode("utf-8") if path.exists() else ""  # bytes: keeps CRLF line endings
         table = _codex_table(text)
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e), []
-    listed = (table or {}).get("writable_roots", [])
-    roots = [Path(root) for root in listed if isinstance(root, str)] if isinstance(listed, list) else []
+    roots = [(root, Path(root)) for root in (table or {}).get("writable_roots", [])]  # strings: _codex_table checked
     return _codex_row(path, (text, table), folders, env, fix=fix), roots
 
 

@@ -1729,7 +1729,9 @@ Reproduced with --count 50.
   open. A new card starts in `backlog`. A comment is held to a note's 500 characters. `kb task list` prints a line
   per card, its id, lane, title and project, and a card kb can't read or refuses whatever the filters. `kb task add`
   makes `tasks/` where `kb doctor --fix` hasn't, which works only outside a sandbox; neither `tasks/` nor the
-  `.fabric/` above it may be a link. `--fix` extends the `writable_roots` line an earlier kb wrote with the inbox
+  `.fabric/` above it may be a link. `kb doctor` holds to the same rule for the sandboxes: a folder at or under such
+  a link, an inbox too, gets a problem row and stays off the write lists, and a list entry that leads through one is
+  a problem with the step to take it out. `--fix` extends the `writable_roots` line an earlier kb wrote with the inbox
   alone, and leaves a list with the user's own roots to them. A heading is escaped inside a code fence too, where
   it shows its backslash: kb splits a card by lines, not markdown, so an unclosed fence can't hide a heading from
   it. Each open under `tasks/` is
