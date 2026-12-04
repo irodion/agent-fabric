@@ -91,13 +91,20 @@ class Folders:
     def flag(self, row: Row, roots: list[tuple[str, Path]], agent: str, key: str) -> list[Row]:
         """The check's row, and a problem row of its own for the list's entries, as written, at or under one of the
         links, which give an agent the folder the link leads to; kb leaves those to the user to take out. An entry
-        that holds a link, such as a workspace root, is the user's own grant, and isn't flagged. The check's row
-        stays as it is, so what --fix can add is still counted as such."""
-        through = [raw for raw, root in roots if any(root.is_relative_to(link) for link in self.links)]
+        that holds a link, such as a workspace root, is the user's own grant, and a folder kb adds itself (an inbox
+        under a linked .fabric/, §11) is kb's, so neither is flagged. The check's row stays as it is, so what --fix
+        can add is still counted as such."""
+        through: dict[str, Path] = {}
+        for raw, root in roots:
+            plain = Path(os.path.normpath(root))  # `..` read as the path says, not as links lead
+            reached = [link for link in self.links if plain.is_relative_to(link)]
+            if reached and plain not in self.paths:
+                through[raw] = reached[0]
         if not through:
             return [row]
         listed = ", ".join(through)
-        detail = f"{agent} can write {listed}, through a symbolic link kb task won't follow"
+        leads = ", ".join(dict.fromkeys(str(link) for link in through.values()))
+        detail = f"{agent} can write {listed}, through the symbolic link {leads}, which kb task won't follow"
         return [row, Row("problem", "sandbox", row.path, detail, step=f"Remove {listed} from {key} in {row.path}")]
 
     def one_workspace(self) -> bool:
@@ -233,8 +240,8 @@ def _codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -
         table = _codex_table(text)
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e), []
-    # strings, as _codex_table checked; `~` read as Claude Code's entries are, in case Codex reads it too
-    roots = [(root, expand(root, env)) for root in (table or {}).get("writable_roots", [])]
+    # strings, as _codex_table checked; read as _codex_missing reads them, with no `~`
+    roots = [(root, Path(root)) for root in (table or {}).get("writable_roots", [])]
     return _codex_row(path, (text, table), folders, env, fix=fix), roots
 
 
