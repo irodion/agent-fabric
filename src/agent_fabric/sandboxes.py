@@ -86,20 +86,15 @@ class Folders:
         """Every folder kb gives agents, or would: a list of these alone is kb's to extend."""
         return self.paths + self.linked
 
-    def flag(self, row: Row, roots: list[Path], agent: str, key: str) -> Row:
-        """The check's row, a problem where the list names a linked folder, which kb leaves to the user to take
-        out: after kb added what was missing, which a link doesn't stop."""
+    def flag(self, row: Row, roots: list[Path], agent: str, key: str) -> list[Row]:
+        """The check's row, and a problem row of its own where the list names a linked folder, which kb leaves to
+        the user to take out; the check's row stays as it is, so what --fix can add is still counted as such."""
         through = [folder for folder in self.linked if folder in roots]
         if not through:
-            return row
+            return [row]
         listed = ", ".join(str(folder) for folder in through)
         detail = f"{agent} can write {listed}, a symbolic link kb task won't follow, and an agent could write through"
-        step = f"Remove {listed} from {key} in {row.path}"
-        if row.status != "ok":
-            detail = f"{row.detail}; and {detail}"
-        if row.step:
-            step = f"{row.step}; and {step}"
-        return Row("problem", "sandbox", row.path, detail, step=step)
+        return [row, Row("problem", "sandbox", row.path, detail, step=f"Remove {listed} from {key} in {row.path}")]
 
     def one_workspace(self) -> bool:
         return sum(what == "inbox" for what, _ in self.write) <= 1
@@ -119,8 +114,8 @@ class Folders:
         return ", ".join(tilde(folder, env) for folder in missing)
 
 
-def claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> Row:
-    """Claude Code's `settings.json`; the JSON is rewritten whole."""
+def claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> list[Row]:
+    """Claude Code's `settings.json`; the JSON is rewritten whole. The check's row first, then any linked entry's."""
     row, roots = _claude_code(path, folders, env, fix=fix)
     return folders.flag(row, roots, "Claude Code", CLAUDE_KEY)
 
@@ -211,10 +206,10 @@ def _codex_extend(text: str, table: dict[str, Any], listed: str, ours: list[Path
     return new if after == before else None
 
 
-def codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> Row:
+def codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> list[Row]:
     """Codex's config is TOML, which the standard library only reads: a fix adds lines, keeps every other byte,
     and writes only if the result reads back with the folders in it. An existing list is the user's to extend, but
-    for the one line kb wrote itself."""
+    for the one line kb wrote itself. The check's row first, then any linked entry's."""
     row, roots = _codex(path, folders, env, fix=fix)
     return folders.flag(row, roots, "Codex", CODEX_KEY)
 
