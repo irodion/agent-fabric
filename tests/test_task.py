@@ -147,6 +147,18 @@ def test_kb_gos_answer_is_passed_on_as_text_kb_can_write_even_where_it_isnt_utf8
     assert (lone.exit_code, "isn't UTF-8" in lone.stderr) == (2, True), lone
 
 
+def test_kb_task_add_checks_each_option_for_utf8_on_its_own(kb: Kb) -> None:
+    """A character split across two options joins into a whole one, so each is checked by itself (§4.12)."""
+    kb.env.update(CLAUDE)
+    for options in (
+        ("--title", "Caf\udcc3", "--assignee", "\udca9"),
+        ("--title", "T", "--ref", "a\udcc3", "--ref", "\udca9b"),
+    ):
+        result = kb("task", "add", *options)
+        assert (result.exit_code, result.stdout, "isn't UTF-8" in result.stderr) == (2, "", True), result
+    assert not (kb.home / ".local" / "share" / "agent-fabric" / "tasks").exists()
+
+
 def test_a_status_note_on_stdin_that_isnt_utf8_is_refused(kb: Kb) -> None:
     """As main gives kb its stdin: a text stream over bytes, which a byte that isn't UTF-8 fails to decode."""
     stdin = io.TextIOWrapper(io.BytesIO(b"bad\xff"), encoding="utf-8")

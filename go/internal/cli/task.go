@@ -179,7 +179,7 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 		return "", usagef("takes no words: %q; give the description on stdin with -", strings.Join(words, " "))
 	}
 	// JSON would write U+FFFD for a byte that isn't, another value than the one given
-	if !utf8.ValidString(title + folder + assignee + agent + fromLoop + strings.Join(refs, "")) {
+	if !allUTF8(append([]string{title, folder, assignee, agent, fromLoop}, refs...)...) {
 		return "", usagef("an option's value isn't UTF-8")
 	}
 	switch {
@@ -233,6 +233,17 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 	return card.ID + " " + filepath.Join(store.Dir, card.ID, "card.md") + "\n", nil
 }
 
+// allUTF8 checks each value on its own: joined, two halves of a character, one at the end of a value and one at
+// the start of the next, would make a whole one.
+func allUTF8(values ...string) bool {
+	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
+}
+
 // newCard is a card's store and what kb task add takes from where it's made: the open loop given, its title, its
 // project, the loop and a ref to it; else the folder's project, or the machine's.
 func newCard(call context.Context, ctx kbmcp.Context, title, fromLoop, folder string, machine bool) (
@@ -280,8 +291,7 @@ func taskComment(call context.Context, args []string, ctx kbmcp.Context) error {
 		}
 		text = string(data)
 	}
-	// as for kb task add: a card's text is UTF-8. Each on its own, as two halves of a character make a whole one
-	if !utf8.ValidString(text) || !utf8.ValidString(agent) {
+	if !allUTF8(text, agent) { // as for kb task add: a card's text is UTF-8
 		return usagef("the comment or its --agent isn't UTF-8")
 	}
 	text = strings.TrimSpace(text)
