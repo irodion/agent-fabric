@@ -390,8 +390,9 @@ def doctor(
     broken = set()
     for installed, check, settings in sandboxes:
         if installed:
-            rows.append(row := check(settings, folders, env, fix=fix))
-            if row.status == "problem":
+            checked = check(settings, folders, env, fix=fix)
+            rows += checked
+            if checked[0].status == "problem":  # the file's own; a linked entry's row leaves the file editable
                 broken.add(settings)
     hooks_files = (
         (found.has_claude, found.claude / "settings.json", "claude-code"),
