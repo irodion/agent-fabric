@@ -123,6 +123,7 @@ def test_what_any_comment_cant_be_kb_go_refuses_for_a_note_on_a_task(kb: Kb) -> 
         ("t1a2b3c", (), "x" * 501, "keep it to 500 characters"),
         ("t1a2b3c", (), "bad\udcff", "isn't UTF-8"),  # a byte that isn't, as Python reads it from argv
         ("t1a2b3c", ("--agent=Codex\udcff",), "Parser fixed.", "isn't UTF-8"),
+        ("t1a2b3c", ("--agent=\udca9",), "x\udcc3", "isn't UTF-8"),  # é split across the two: neither is UTF-8
         ("t1a2b3c", (), "", "the comment is empty"),
         ("42", (), "Parser fixed.", '"42" is no card id'),
         ("-h", (), "Parser fixed.", '"-h" is no card id'),  # after --: an id, never kb-go's help
