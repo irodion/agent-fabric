@@ -126,6 +126,7 @@ def run_in(argv: list[str], ctx: Context) -> Result:
     paths_cmd.add_argument("--project")
     sign_cmd = commands.add_parser("sign")  # for kb-go's `kb task`, so no help of its own
     sign_cmd.add_argument("--agent")
+    commands.add_parser("loopcard").add_argument("id")  # for kb-go's `kb task add --from-loop`, so no help either
     try:
         # main hands these to kb-go before they get here; before argparse, which knows none of their arguments
         if argv[:1] and argv[0] in GO_COMMANDS:
@@ -231,14 +232,10 @@ def _notes_command(args: argparse.Namespace, ctx: Context) -> Result:
         workspace = workspace_of(ctx.cwd, ctx.env)
     except (OSError, ValueError) as e:  # TOMLDecodeError too
         return _unreadable_config(e, ctx.env)
-    if args.command == "paths":
-        return _paths(args, workspace, ctx)
-    if args.command == "sign":
-        return _sign(args, workspace, ctx)
-    if args.command == "loops":
-        return _loops(args, workspace, ctx)
-    if args.command == "loop":
-        return (_loop_close if args.action == "close" else _loop_show)(args.id, workspace, ctx)
+    if run := {"paths": _paths, "sign": _sign, "loops": _loops}.get(args.command):
+        return run(args, workspace, ctx)
+    if args.command in ("loop", "loopcard"):
+        return (_loop_close if args.command == "loop" else _loopcard)(args.id, workspace, ctx)
     inbox = Inbox(workspace.inbox(ctx.env))
     return _note(args, workspace, inbox, ctx) if args.command == "note" else _inbox(args, workspace, inbox, ctx)
 
@@ -249,8 +246,8 @@ def _loop_parsers(commands: "argparse._SubParsersAction[_Parser]") -> None:
     loops_cmd.add_argument("--project", help="a project id, or a folder (default: the current one)")
     loops_cmd.add_argument("--all", action="store_true", help="closed and dismissed loops too")
     loops_cmd.add_argument("--flags", action="store_true", help="also the latest flags of rules that open no loop")
-    loop_cmd = commands.add_parser("loop", help="kb loop close <id>: dismiss a loop; kb loop show <id>: it as JSON")
-    loop_cmd.add_argument("action", choices=("close", "show"))
+    loop_cmd = commands.add_parser("loop", help="kb loop close <id>: dismiss a loop")
+    loop_cmd.add_argument("action", choices=("close",))
     loop_cmd.add_argument("id", help="as kb loops lists it, such as L12")
 
 
@@ -318,20 +315,26 @@ def _loop_id(value: str, ctx: Context) -> tuple[int, Path]:
     return int(loop_id), path
 
 
-def _loop_show(value: str, workspace: Workspace, ctx: Context) -> Result:
-    """`kb loop show <id>`: a loop of the current folder's workspace as JSON, for the card kb-go's `kb task add
-    --from-loop` makes from it, so that state.db has one reader until fabricd's port (docs/design.md §4.12, §6)."""
+def _loopcard(value: str, workspace: Workspace, ctx: Context) -> Result:
+    """`kb loopcard <id>`: a loop of the current folder's workspace as JSON, for the card kb-go's `kb task add
+    --from-loop` makes from it, so that state.db has one reader until fabricd's port (docs/design.md §4.12, §6).
+    Raw, as the card is shown under an untrusted header; kb-go's alone, as kb sign is, with no help."""
     loop_id, path = _loop_id(value, ctx)
-    try:
-        db = open_state(path)
+    found = None
+    for attempt in (1, 2):
         try:
-            found = Loops(db).one(loop_id, workspace.key)
-        finally:
-            db.close()
-    except sqlite3.Error as e:
-        if "no such table" not in str(e):  # else fabricd hasn't kept a loop yet
-            return Result(1, "", f"kb: can't read {tilde(path, ctx.env)}: {e}\n")
-        found = None
+            db = open_state(path)
+            try:
+                found = Loops(db).one(loop_id, workspace.key)
+            finally:
+                db.close()
+            break
+        except sqlite3.Error as e:
+            if "no such table" in str(e):  # fabricd hasn't kept a loop yet
+                break
+            # once more first: fabricd may have opened or closed it between open_state's -wal check and the read
+            if attempt == 2:
+                return Result(1, "", f"kb: can't read {tilde(path, ctx.env)}: {e}\n")
     if found is None:
         raise UsageError(f"no loop {value} in this workspace: kb loops --all lists them")
     return Result(0, json.dumps(found, ensure_ascii=False) + "\n", "")

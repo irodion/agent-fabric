@@ -235,12 +235,13 @@ def test_a_dismissed_markers_loop_reopens_when_another_session_raises_it_again(k
     assert listed(kb("loops").stdout)[0].startswith("L1  open")
 
 
-def test_kb_loop_show_prints_a_loop_of_the_workspace_as_json(kb: Kb) -> None:
-    """What kb-go asks for a card made from a loop (§4.12), as state.db has one reader until fabricd's port (§6)."""
+def test_kb_loopcard_prints_a_loop_of_the_workspace_as_json(kb: Kb) -> None:
+    """What kb-go asks for a card made from a loop (§4.12), as state.db has one reader until fabricd's port (§6). It's
+    kb-go's, raw for the card, which is shown under an untrusted header, so no help or `kb loop` choice names it."""
     record(kb, SKIP)
 
     for given in ("L1", "1", "L01"):  # as kb loops prints it, and kb loop close takes it
-        result = kb("loop", "show", given)
+        result = kb("loopcard", "--", given)
         assert (result.exit_code, result.stderr) == (0, "")
         assert json.loads(result.stdout) == {
             "id": 1,
@@ -251,20 +252,22 @@ def test_kb_loop_show_prints_a_loop_of_the_workspace_as_json(kb: Kb) -> None:
         }
 
 
-def test_kb_loop_show_says_so_of_no_such_loop_another_workspaces_and_before_fabricd_ran(kb: Kb) -> None:
-    assert (kb("loop", "show", "L1").exit_code, "no loop L1" in kb("loop", "show", "L1").stderr) == (2, True)
+def test_kb_loopcard_says_so_of_no_such_loop_another_workspaces_and_before_fabricd_ran(kb: Kb) -> None:
+    before = kb("loopcard", "--", "L1")
+    assert (before.exit_code, "no loop L1" in before.stderr) == (2, True)
     record(kb, SKIP, workspace="/work/other")
-    for given in ("L1", "L9", "x", "L²"):
-        result = kb("loop", "show", given)
+    for given in ("L1", "L9", "x", "L²", "-h"):
+        result = kb("loopcard", "--", given)
         assert (result.exit_code, result.stdout, f"no loop {given}" in result.stderr) == (2, "", True)
+    assert kb("loop", "show", "L1").exit_code == 2  # no public way to it: `kb loop` only closes
 
 
-def test_kb_loop_show_reads_the_database_from_a_folder_it_cant_write_while_fabricd_is_stopped(kb: Kb) -> None:
+def test_kb_loopcard_reads_the_database_from_a_folder_it_cant_write_while_fabricd_is_stopped(kb: Kb) -> None:
     record(kb, SKIP)
     folder = state_db({"HOME": str(kb.home)}).parent
     folder.chmod(0o555)  # as from an agent's sandbox
     try:
-        result = kb("loop", "show", "L1")
+        result = kb("loopcard", "--", "L1")
     finally:
         folder.chmod(0o755)
 
