@@ -280,7 +280,8 @@ func taskComment(call context.Context, args []string, ctx kbmcp.Context) error {
 		}
 		text = string(data)
 	}
-	if !utf8.ValidString(text + agent) { // as for kb task add: a card's text is UTF-8
+	// as for kb task add: a card's text is UTF-8. Each on its own, as two halves of a character make a whole one
+	if !utf8.ValidString(text) || !utf8.ValidString(agent) {
 		return usagef("the comment or its --agent isn't UTF-8")
 	}
 	text = strings.TrimSpace(text)
