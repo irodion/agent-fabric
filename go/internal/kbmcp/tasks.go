@@ -134,8 +134,12 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 			return "", err
 		}
 	}
+	entries, err := store.List()
+	if err != nil {
+		return "", err
+	}
 	var lines strings.Builder
-	for _, entry := range store.List() {
+	for _, entry := range entries {
 		if entry.Card == nil {
 			fmt.Fprintf(&lines, "%s · %s · %s\n", entry.ID, tasks.Unsorted, oneLine(entry.Problem))
 			continue

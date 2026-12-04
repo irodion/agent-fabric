@@ -1546,3 +1546,16 @@ def test_doctor_checks_copilots_session_sync_only_where_copilot_is(kb: Kb) -> No
         [],
         [("ok", "~/.copilot/settings.json", SYNC_OFF)],
     )
+
+
+def test_fix_extends_the_writable_roots_line_an_earlier_kb_wrote_with_the_tasks_folder(kb: Kb) -> None:
+    make_inbox(kb)
+    data = kb.home / ".local" / "share" / "agent-fabric"
+    path = codex_config(kb, f'[tui]\nx = 1\n\n[sandbox_workspace_write]\nwritable_roots = ["{data / "inbox"}"]\n')
+
+    fixed = rows(kb("doctor", "--fix").stdout, "sandbox")[-1]
+
+    assert (fixed, path.read_text()) == (
+        ("fixed", "~/.codex/config.toml", f"added {data / 'tasks'} to sandbox_workspace_write.writable_roots"),
+        f'[tui]\nx = 1\n\n[sandbox_workspace_write]\nwritable_roots = ["{data / "inbox"}", "{data / "tasks"}"]\n',
+    )

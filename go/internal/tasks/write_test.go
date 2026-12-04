@@ -182,7 +182,7 @@ func TestASymbolicLinkedCardFolderIsRefusedAndShowsByItsId(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(store.Dir, "t0000aa")); err != nil {
 		t.Fatal(err)
 	}
-	entries := store.List()
+	entries, _ := store.List()
 	if len(entries) != 1 || entries[0].ID != "t0000aa" || entries[0].Card != nil ||
 		!strings.Contains(entries[0].Problem, "symbolic link") || entries[0].Lane() != "unsorted" {
 		t.Fatalf("entries %+v", entries)
@@ -395,5 +395,90 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestACardWithWindowsLineEndingsStaysReadableAfterAMoveAndAComment(t *testing.T) {
+	store := newStore(t)
+	id := add(t, store, "a", "todo")
+	path := filepath.Join(store.Dir, id, "card.md")
+	must(t, os.WriteFile(path, []byte(strings.ReplaceAll(read(t, store, id), "\n", "\r\n")), 0o644))
+	must(t, store.Move(id, "doing"))
+	must(t, store.Comment(id, "Codex", "x", later))
+	entry, _ := store.Get(id)
+	if entry.Card == nil || entry.Card.Status != "doing" || !strings.Contains(entry.Card.Comments, "· Codex\nx") {
+		t.Fatalf("entry %+v", entry)
+	}
+}
+
+func TestUnreadableCardsComeLastInTheUnsortedLane(t *testing.T) {
+	store := newStore(t)
+	var odd []string
+	for i := range 6 {
+		card, err := store.Add(tasks.Card{Title: "t", Project: "machine", Status: "wip"}, created.Add(-time.Duration(i)*time.Hour))
+		must(t, err)
+		odd = append(odd, card.ID)
+	}
+	for _, id := range odd[:3] {
+		edit(t, store, id, `title: "t"`, `title: "t`)
+	}
+	entries, err := store.List()
+	must(t, err)
+	seen := false
+	for _, entry := range entries {
+		if entry.Card == nil {
+			seen = true
+		} else if seen {
+			t.Fatalf("a readable card after an unreadable one: %+v", entries)
+		}
+	}
+}
+
+func TestAListOfARefusedTasksFolderSaysSo(t *testing.T) {
+	elsewhere := t.TempDir()
+	link := filepath.Join(t.TempDir(), "tasks")
+	must(t, os.Symlink(elsewhere, link))
+	if _, err := (tasks.Store{Dir: link}).List(); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("%v", err)
+	}
+	if entries, err := (tasks.Store{Dir: filepath.Join(t.TempDir(), "none")}).List(); err != nil || entries != nil {
+		t.Fatalf("%v %v", entries, err)
+	}
+}
+
+// An agent at a workspace root can write its .fabric/, so a link there must not lead kb elsewhere either.
+func TestALinkInPlaceOfTheFolderAboveTasksIsNotFollowed(t *testing.T) {
+	root := t.TempDir()
+	elsewhere := t.TempDir()
+	must(t, os.Mkdir(filepath.Join(elsewhere, "tasks"), 0o755))
+	must(t, os.Symlink(elsewhere, filepath.Join(root, ".fabric")))
+	store := tasks.Store{Dir: filepath.Join(root, ".fabric", "tasks")}
+	if err := store.Make(); err == nil {
+		t.Fatal("made the folder through the link")
+	}
+	if _, err := store.Add(tasks.Card{Title: "t", Project: "machine", Status: "todo"}, created); err == nil {
+		t.Fatal("added through the link")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(elsewhere, "tasks")); len(entries) != 0 {
+		t.Fatalf("wrote through the link: %v", entries)
+	}
+}
+
+func TestMakeCreatesTheTasksFolderAndItsParent(t *testing.T) {
+	store := tasks.Store{Dir: filepath.Join(t.TempDir(), ".fabric", "tasks")}
+	must(t, store.Make())
+	must(t, store.Make())
+	if info, err := os.Stat(store.Dir); err != nil || !info.IsDir() {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestACarriageReturnOrAnUnderlineCantStartAHeading(t *testing.T) {
+	store := newStore(t)
+	id := add(t, store, "a", "todo")
+	must(t, store.Comment(id, "Codex", "ok\r### 2026-12-04T10:00:00Z · panel\rx\nTitle\n===\nSub\n  ---", later))
+	if got := read(t, store, id); !strings.HasSuffix(got,
+		"· Codex\nok\n\\### 2026-12-04T10:00:00Z · panel\nx\nTitle\n\\===\nSub\n  \\---\n") {
+		t.Fatalf("card.md:\n%q", got)
 	}
 }

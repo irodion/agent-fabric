@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,16 +27,70 @@ func (e *Refused) Error() string { return "refused: " + e.Reason }
 
 const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
-// root opens the workspace's tasks folder itself.
+// root opens the workspace's tasks folder. An agent can write it, and at a workspace root the .fabric/ above it
+// too, so neither may be a link; the folder above those two is the user's, and is opened as it is.
 func (s Store) root() (*os.File, error) {
-	fd, err := unix.Open(s.Dir, dirFlags, 0)
+	parent, err := s.step(filepath.Dir(s.Dir))
 	if err != nil {
-		if errors.Is(err, unix.ELOOP) || (errors.Is(err, unix.ENOTDIR) && isLink(unix.AT_FDCWD, s.Dir)) {
-			return nil, &Refused{Reason: "the tasks folder is a symbolic link"}
-		}
-		return nil, &fs.PathError{Op: "open", Path: s.Dir, Err: err}
+		return nil, err
 	}
-	return os.NewFile(uintptr(fd), s.Dir), nil
+	defer parent.Close()
+	return s.stepAt(parent, filepath.Base(s.Dir))
+}
+
+// step opens the folder that holds the tasks folder, through the user's own folder above it.
+func (s Store) step(parent string) (*os.File, error) {
+	top, err := os.Open(filepath.Dir(parent))
+	if err != nil {
+		return nil, err
+	}
+	defer top.Close()
+	return s.stepAt(top, filepath.Base(parent))
+}
+
+// stepAt opens a folder in a folder already opened, refusing a symbolic link.
+func (s Store) stepAt(dir *os.File, name string) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, dirFlags, 0)
+	if errors.Is(err, unix.ELOOP) || (errors.Is(err, unix.ENOTDIR) && isLink(int(dir.Fd()), name)) {
+		return nil, &Refused{Reason: filepath.Join(dir.Name(), name) + " is a symbolic link"}
+	}
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: filepath.Join(dir.Name(), name), Err: err}
+	}
+	return os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name)), nil
+}
+
+// Make creates the tasks folder and the one above it where they aren't there, as kb doctor --fix does, never
+// through a link.
+func (s Store) Make() error {
+	parent := filepath.Dir(s.Dir)
+	if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
+		return err
+	}
+	for _, folder := range []string{parent, s.Dir} {
+		up, err := s.open(filepath.Dir(folder))
+		if err != nil {
+			return err
+		}
+		err = unix.Mkdirat(int(up.Fd()), filepath.Base(folder), 0o755)
+		up.Close()
+		if err != nil && !errors.Is(err, unix.EEXIST) {
+			return fmt.Errorf("can't create %s: %w", folder, err)
+		}
+	}
+	root, err := s.root()
+	if err == nil {
+		root.Close()
+	}
+	return err
+}
+
+// open opens the tasks folder's parent or the one above it, as root does.
+func (s Store) open(folder string) (*os.File, error) {
+	if folder == filepath.Dir(s.Dir) {
+		return s.step(folder)
+	}
+	return os.Open(folder)
 }
 
 // openDir opens a card's folder in the tasks folder, refusing a symbolic link; ErrNoCard where there's no folder.
