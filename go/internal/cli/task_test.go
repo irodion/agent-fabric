@@ -187,9 +187,6 @@ func TestKbTaskAddFromALoopRefusesAnotherWorkspacesAClosedOrNoLoopAndATitle(t *t
 func TestKbTaskAddFromALoopReadsAnIdleStateDBInAFolderItCantWriteAndTakesKbLoopsForm(t *testing.T) {
 	// fabricd keeps state.db in WAL mode; idle, with no -wal beside it, a read-only open would have to make the -shm
 	// file a sandbox can't, so the folder here is one nobody can write
-	if os.Geteuid() == 0 {
-		t.Skip("root writes a folder whatever its mode")
-	}
 	ctx, _ := taskKB(t)
 	loopsDB(t, ctx, []any{3, "", "github.com/acme/app", "debt-marker", "retry.py::# TODO", "open"})
 	file, err := paths.StateDB(ctx.Env)
