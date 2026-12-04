@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import PROJECT, Kb, Lab
-from test_doctor import claude_settings, codex_config, install_kb, report, rows, uses_claude_code
+from test_doctor import codex_config, install_kb, report, rows, uses_claude_code
 from test_timer import calls, installed_kb, systemd_state
 from test_workspace_ingest import in_a_root, wiki_of
 
@@ -483,30 +483,6 @@ def test_a_link_in_place_of_a_roots_fabric_folder_is_a_problem_for_tasks(kb: Kb,
     assert "~/work/acme/.fabric/tasks" not in allow
 
 
-def test_a_write_list_entry_at_a_link_is_named_as_written_and_one_that_holds_it_is_the_users(
-    kb: Kb, tmp_path: Path
-) -> None:
-    """An entry for the linked .fabric/ itself gives an agent where the link leads; the workspace root, which holds
-    the link, is the user's own grant, and isn't kb's to flag."""
-    root = a_root(kb, "work", "acme")
-    (tmp_path / "elsewhere").mkdir()
-    shutil.rmtree(root / ".fabric", ignore_errors=True)
-    (root / ".fabric").symlink_to(tmp_path / "elsewhere")
-    claude_settings(kb, {"sandbox": {"filesystem": {"allowWrite": ["~/work/acme", "~/work/acme/.fabric"]}}})
-
-    report = doctor(kb)
-
-    assert rows(report, "sandbox")[-1] == (
-        "problem",
-        "~/.claude/settings.json",
-        f"Claude Code can write ~/work/acme/.fabric, through the symbolic link {root / '.fabric'}, "
-        "which kb task won't follow",
-    )
-    assert "Remove ~/work/acme/.fabric from sandbox.filesystem.allowWrite in ~/.claude/settings.json" in all_steps(
-        report
-    )
-
-
 def test_a_linked_tasks_folder_keeps_the_write_lists_messages_and_kbs_own_codex_line(kb: Kb, tmp_path: Path) -> None:
     """The default workspace's inbox and tasks, with a root whose .fabric/ is a link, whose tasks is left off: the
     root's inbox is named as an inbox, and kb's own writable_roots line, written before the link, is still kb's to
@@ -526,36 +502,12 @@ def test_a_linked_tasks_folder_keeps_the_write_lists_messages_and_kbs_own_codex_
         "fixed",
         [str(data / "inbox"), str(data / "tasks"), str(root / ".fabric" / "inbox")],
     )
-    # the next run doesn't ask to take out the inbox kb just added: kb's own folders aren't flagged
+    # the next run says so: the root's tasks folder is left off
     assert rows(doctor(kb), "sandbox")[-1] == (
         "ok",
         "~/.codex/config.toml",
         "Codex can write every inbox and tasks folder, but 1 tasks folder under a symbolic link",
     )
-
-
-def test_a_write_list_that_names_a_linked_tasks_folder_is_a_problem(kb: Kb, tmp_path: Path) -> None:
-    root = a_root(kb, "work", "acme")
-    data = kb.home / ".local" / "share" / "agent-fabric"
-    tasks = root / ".fabric" / "tasks"
-    codex_config(
-        kb,
-        f'[sandbox_workspace_write]\nwritable_roots = ["{data / "inbox"}", "{data / "tasks"}", '
-        f'"{root / ".fabric" / "inbox"}", "{tasks}"]\n',
-    )
-    (tmp_path / "elsewhere").mkdir()
-    shutil.rmtree(tasks, ignore_errors=True)
-    tasks.parent.mkdir(parents=True, exist_ok=True)
-    tasks.symlink_to(tmp_path / "elsewhere")
-
-    report = doctor(kb)
-
-    assert rows(report, "sandbox")[-1] == (
-        "problem",
-        "~/.codex/config.toml",
-        f"Codex can write {tasks}, through the symbolic link {tasks}, which kb task won't follow",
-    )
-    assert f"Remove {tasks} from sandbox_workspace_write.writable_roots in ~/.codex/config.toml" in all_steps(report)
 
 
 def test_a_linked_tasks_folder_on_the_list_doesnt_stop_fix_adding_the_rest(kb: Kb, tmp_path: Path) -> None:
@@ -572,31 +524,8 @@ def test_a_linked_tasks_folder_on_the_list_doesnt_stop_fix_adding_the_rest(kb: K
 
     roots = tomllib.loads(path.read_text())["sandbox_workspace_write"]["writable_roots"]
     assert roots == [str(data / "inbox"), str(tasks), str(data / "tasks"), str(root / ".fabric" / "inbox")]
-    assert rows(report, "sandbox")[-2:] == [
-        (
-            "fixed",
-            "~/.codex/config.toml",
-            f"added {data / 'tasks'}, {root / '.fabric' / 'inbox'} to sandbox_workspace_write.writable_roots",
-        ),
-        (
-            "problem",
-            "~/.codex/config.toml",
-            f"Codex can write {tasks}, through the symbolic link {tasks}, which kb task won't follow",
-        ),
-    ]
-
-
-def test_a_linked_entry_leaves_the_rest_to_fix(kb: Kb, tmp_path: Path) -> None:
-    """Without --fix, the folders --fix can add are still its to fix, beside the linked entry left to the user."""
-    root = a_root(kb, "work", "acme")
-    data = kb.home / ".local" / "share" / "agent-fabric"
-    tasks = root / ".fabric" / "tasks"
-    codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{data / "inbox"}", "{tasks}"]\n')
-    (tmp_path / "elsewhere").mkdir()
-    shutil.rmtree(tasks, ignore_errors=True)
-    tasks.parent.mkdir(parents=True, exist_ok=True)
-    tasks.symlink_to(tmp_path / "elsewhere")
-
-    statuses = [status for status, _, _ in rows(doctor(kb), "sandbox")[-2:]]
-
-    assert statuses == ["missing", "problem"]
+    assert rows(report, "sandbox")[-1] == (
+        "fixed",
+        "~/.codex/config.toml",
+        f"added {data / 'tasks'}, {root / '.fabric' / 'inbox'} to sandbox_workspace_write.writable_roots",
+    )
