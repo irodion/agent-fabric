@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -72,15 +71,13 @@ func (ctx Context) For(call context.Context, folder string) (tasks.Store, string
 }
 
 // Resolve is a folder given on the command line, `~` read as kb note reads it, from the current folder; "" is the
-// current folder.
+// current folder. A `..` stays for the file system to read after the links before it, as pathlib keeps it: cleaned
+// away first, `link/..` would be the current folder.
 func (ctx Context) Resolve(folder string) string {
 	if expanded, err := paths.Expand(folder, ctx.Env); err == nil {
 		folder = expanded
 	}
-	if filepath.IsAbs(folder) {
-		return folder
-	}
-	return filepath.Join(ctx.Cwd, folder)
+	return paths.Join(ctx.Cwd, folder)
 }
 
 // Sign is the signature `kb sign` gives a write from here, as a note's (docs/design.md §4.10).

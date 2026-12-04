@@ -27,7 +27,8 @@ func taskKB(t *testing.T) (kbmcp.Context, string) {
 	tasks := filepath.Join(home, "tasks")
 	body := `#!/bin/sh
 if [ "$1" = paths ]; then
-  case "$2" in --project=*elsewhere) echo "kb: --project elsewhere: that folder is in another workspace" >&2; exit 2;; esac
+  real=$(cd -P "${2#--project=}" 2>/dev/null && pwd -P)  # the folder where links lead, as Python's resolve() has it
+  case "$2$real" in --project=*elsewhere|*/elsewhere) echo "kb: --project elsewhere: that folder is in another workspace" >&2; exit 2;; esac
   project=''
   if [ -n "$2" ]; then project=', "project": {"session": "s", "page": "p", "note": "n"}'; fi
   echo '{"pages": ["` + home + `/wiki"], "index": "` + home + `/index.db", "tasks": "` + tasks + `"'"$project"'}'; exit
@@ -357,6 +358,17 @@ func TestListAndAddTakeAFolderUnderTheHomeAndRefuseAnotherWorkspaces(t *testing.
 	}
 	if got := task(ctx, "", "list", "--project", "../elsewhere"); got.code != 2 || !strings.Contains(got.stderr, "another workspace") {
 		t.Fatalf("list elsewhere: %+v", got)
+	}
+}
+
+func TestAFoldersDotDotIsReadWhereItsLinksLead(t *testing.T) {
+	// hop/.. is the folder above where hop leads, as kb note reads it, not the current folder
+	ctx, _ := taskKB(t)
+	child := filepath.Join(ctx.Env["HOME"], "code", "elsewhere", "child")
+	must(t, os.MkdirAll(child, 0o755))
+	must(t, os.Symlink(child, filepath.Join(ctx.Cwd, "hop")))
+	if got := task(ctx, "", "add", "--title", "T", "--project", "hop/.."); got.code != 2 || !strings.Contains(got.stderr, "another workspace") {
+		t.Fatalf("add hop/..: %+v", got)
 	}
 }
 
