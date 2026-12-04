@@ -1106,8 +1106,8 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb loop close <id>` | — | (CLI only; agents can't close loops) |
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
-| `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (planned, §4.12) |
-| `kb task add\|move\|comment\|attach …` | — | the card's id, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, planned, §4.12) |
+| `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (the CLI built, the tools planned, §4.12) |
+| `kb task add\|move\|comment\|attach …` | — | the card's id and its file, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, built, §4.12) |
 | `kb-go hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
 | `kb ingest`, `kb lint`, `kb prune`, `kb retro`, `kb reindex`, `kb doctor` | — | maintenance (§4.7) |
 
@@ -1724,6 +1724,14 @@ Reproduced with --count 50.
 - **Setup.** `kb doctor` gets a row for each workspace's `tasks/`, as for its inbox, `missing` until it exists.
   `--fix` creates it and adds it to the agents' write lists in the same step as the inbox (§4.10), since a sandbox
   only grants writes to a folder that exists. `kb paths` names it. Open questions are in §11.
+- **Built** (2026-12-04): `kb task` and the store in kb-go (`internal/tasks`), with the choices the text above left
+  open. A new card starts in `backlog`. A comment is held to a note's 500 characters. `kb task list` prints a line
+  per card, its id, lane, title and project, and a card kb can't read or refuses whatever the filters. `kb task add`
+  makes `tasks/` where `kb doctor --fix` hasn't, which works only outside a sandbox. Each open under `tasks/` is
+  relative to the folder already opened, with `O_NOFOLLOW` and without blocking, and the checks are made on the
+  file opened. A hard link whose other name was removed has one link again, so kb can't tell it from the card's own
+  file and takes it as one: only the agent's path reaches it now. Each case the reviews named is a test in
+  `go/internal/tasks`.
 
 ## 5. Processes, ports, locations
 
@@ -1947,7 +1955,9 @@ and replaces the Python one.
 
 **Task cards (§4.12).** After phase 1, in this order: `kb task` and the card format, with `kb doctor` adding
 `tasks/` to the write lists; a card made from a loop; status notes as comments, with the skill's change; the
-panel's `/tasks` page; `list_tasks` and `get_task`. The design came first (2026-12-03).
+panel's `/tasks` page; `list_tasks` and `get_task`. The design came first (2026-12-03). The first is built
+(2026-12-04): the card store and `kb task` in kb-go, which asks the Python `kb` for the tasks folder (`kb paths`) and
+a write's signature (`kb sign`), as §6 has a Go command do, and `kb doctor`'s `tasks` rows and write lists.
 
 **Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too (§11);
 the comparison with the `local` backend, then nightly on it (§10); `kb prune` and `kb retro`.
