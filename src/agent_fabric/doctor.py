@@ -124,18 +124,23 @@ def _on_path(env: Mapping[str, str]) -> Row:
     return Row("ok", "kb", shown, "on PATH")
 
 
-def _linked(tasks: Path) -> Path | None:
-    """The link in a tasks folder's place, or in a workspace root's .fabric/ above it, which an agent can write
-    (§4.12): kb-go's store follows neither, so doctor neither says ok to one nor puts it on a write list, where an
-    agent could write through it. os.path.islink, as Path.is_symlink can raise before 3.14 where lstat fails."""
-    return next((p for p in (tasks.parent, tasks) if (p == tasks or p.name == ".fabric") and os.path.islink(p)), None)
+def _linked(folder: Path) -> Path | None:
+    """The link in an agents' folder's place (an inbox or tasks), or in a workspace root's .fabric/ above it, which
+    an agent can write (§4.12): kb-go's store follows neither, so doctor neither says ok to one nor puts it on a
+    write list, where an agent could write through it to wherever it leads. os.path.islink, as Path.is_symlink can
+    raise before 3.14 where lstat fails."""
+    return next(
+        (p for p in (folder.parent, folder) if (p == folder or p.name == ".fabric") and os.path.islink(p)), None
+    )
 
 
 def _writable_folder(check: str, folder: Path, env: Mapping[str, str], *, fix: bool) -> Row:
     """A folder agents write from their sandboxes: a workspace's inbox, or its task cards (docs/design.md §4.12)."""
     shown = tilde(folder, env)
-    if check == "tasks" and (link := _linked(folder)):
-        return Row("problem", check, shown, f"{tilde(link, env)} is a symbolic link, which kb task won't follow")
+    if link := _linked(folder):
+        return Row(
+            "problem", check, shown, f"{tilde(link, env)} is a symbolic link, which kb won't let agents write through"
+        )
     if not _writable(folder):
         return Row("problem", check, shown, "not writable")
     if folder.is_dir():
@@ -378,15 +383,16 @@ def doctor(
         (found.has_codex, codex, found.codex / "config.toml"),
     )
     write: list[tuple[str, Path]] = []
-    linked: list[Path] = []
+    left: list[Path] = []
+    links: list[Path] = []
     for workspace in workspaces:
-        tasks = workspace.tasks(env)
-        write.append(("inbox", workspace.inbox(env)))
-        if _linked(tasks):
-            linked.append(tasks)
-        else:
-            write.append(("tasks", tasks))
-    folders = Folders(write, linked)
+        for what, folder in (("inbox", workspace.inbox(env)), ("tasks", workspace.tasks(env))):
+            if link := _linked(folder):
+                left.append(folder)
+                links += [] if link in links else [link]
+            else:
+                write.append((what, folder))
+    folders = Folders(write, left, links)
     broken = set()
     for installed, check, settings in sandboxes:
         if installed:

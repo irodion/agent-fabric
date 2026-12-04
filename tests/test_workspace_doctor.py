@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import PROJECT, Kb, Lab
-from test_doctor import codex_config, install_kb, report, rows, uses_claude_code
+from test_doctor import claude_settings, codex_config, install_kb, report, rows, uses_claude_code
 from test_timer import calls, installed_kb, systemd_state
 from test_workspace_ingest import in_a_root, wiki_of
 
@@ -472,18 +472,36 @@ def test_a_link_in_place_of_a_roots_fabric_folder_is_a_problem_for_tasks(kb: Kb,
     shutil.rmtree(root / ".fabric", ignore_errors=True)
     (root / ".fabric").symlink_to(elsewhere)
 
-    assert (
-        "problem",
-        "~/work/acme/.fabric/tasks",
-        "~/work/acme/.fabric is a symbolic link, which kb task won't follow",
-    ) in rows(doctor(kb, "--fix"), "tasks")
+    report = doctor(kb, "--fix")
+
+    linked = "~/work/acme/.fabric is a symbolic link, which kb won't let agents write through"
+    assert ("problem", "~/work/acme/.fabric/tasks", linked) in rows(report, "tasks")
+    assert ("problem", "~/work/acme/.fabric/inbox", linked) in rows(report, "inbox")
     allow = json.loads((kb.home / ".claude" / "settings.json").read_text())["sandbox"]["filesystem"]["allowWrite"]
-    assert "~/work/acme/.fabric/tasks" not in allow
+    assert allow == ["~/.local/share/agent-fabric/inbox", "~/.local/share/agent-fabric/tasks"]
+
+
+def test_a_write_list_entry_that_holds_a_link_is_named_as_written(kb: Kb, tmp_path: Path) -> None:
+    """An entry for the linked .fabric/ itself, or a folder above it, lets an agent write through the link too."""
+    root = a_root(kb, "work", "acme")
+    (tmp_path / "elsewhere").mkdir()
+    shutil.rmtree(root / ".fabric", ignore_errors=True)
+    (root / ".fabric").symlink_to(tmp_path / "elsewhere")
+    claude_settings(kb, {"sandbox": {"filesystem": {"allowWrite": ["~/work/acme", "~/.local/share/tuicr"]}}})
+
+    report = doctor(kb)
+
+    assert rows(report, "sandbox")[-1] == (
+        "problem",
+        "~/.claude/settings.json",
+        "Claude Code can write ~/work/acme, through a symbolic link kb won't let agents write through",
+    )
+    assert "Remove ~/work/acme from sandbox.filesystem.allowWrite in ~/.claude/settings.json" in all_steps(report)
 
 
 def test_a_linked_tasks_folder_keeps_the_write_lists_messages_and_kbs_own_codex_line(kb: Kb, tmp_path: Path) -> None:
-    """The default workspace's inbox and tasks, with a root whose .fabric/ is a link: the root's inbox is named as
-    an inbox, and kb's own writable_roots line, written before the link, is still kb's to extend."""
+    """The default workspace's inbox and tasks, with a root whose .fabric/ is a link, whose folders are left off:
+    kb's own writable_roots line, written before the link, is still kb's to extend."""
     root = a_root(kb, "work", "acme")
     elsewhere = tmp_path / "elsewhere"
     (elsewhere / "inbox").mkdir(parents=True)
@@ -497,7 +515,7 @@ def test_a_linked_tasks_folder_keeps_the_write_lists_messages_and_kbs_own_codex_
     roots = tomllib.loads(path.read_text())["sandbox_workspace_write"]["writable_roots"]
     assert (rows(report, "sandbox")[-1][0], roots) == (
         "fixed",
-        [str(data / "inbox"), str(data / "tasks"), str(root / ".fabric" / "inbox")],
+        [str(data / "inbox"), str(data / "tasks")],  # the root's inbox left off with its tasks
     )
 
 
@@ -520,7 +538,7 @@ def test_a_write_list_that_names_a_linked_tasks_folder_is_a_problem(kb: Kb, tmp_
     assert rows(report, "sandbox")[-1] == (
         "problem",
         "~/.codex/config.toml",
-        f"Codex can write {tasks}, a symbolic link kb task won't follow, and an agent could write through",
+        f"Codex can write {tasks}, through a symbolic link kb won't let agents write through",
     )
     assert f"Remove {tasks} from sandbox_workspace_write.writable_roots in ~/.codex/config.toml" in all_steps(report)
 
@@ -548,7 +566,7 @@ def test_a_linked_tasks_folder_on_the_list_doesnt_stop_fix_adding_the_rest(kb: K
         (
             "problem",
             "~/.codex/config.toml",
-            f"Codex can write {tasks}, a symbolic link kb task won't follow, and an agent could write through",
+            f"Codex can write {tasks}, through a symbolic link kb won't let agents write through",
         ),
     ]
 
