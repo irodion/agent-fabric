@@ -198,11 +198,7 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 		return "", usagef("the description isn't UTF-8")
 	}
 	if folder != "" {
-		path := folder
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(ctx.Cwd, path)
-		}
-		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		if info, err := os.Stat(ctx.Resolve(folder)); err != nil || !info.IsDir() {
 			return "", usagef("--project %s: no such folder", folder)
 		}
 	}

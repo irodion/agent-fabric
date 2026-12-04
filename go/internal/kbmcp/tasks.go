@@ -13,6 +13,7 @@ import (
 
 	"github.com/irodion/agent-fabric/go/internal/gitinfo"
 	"github.com/irodion/agent-fabric/go/internal/notes"
+	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/tasks"
 )
 
@@ -55,6 +56,9 @@ func (ctx Context) store(found workspace) (tasks.Store, error) {
 // For is a folder's project, as a note written there would name it, and the cards of the current folder's
 // workspace, which must hold it too: one `kb paths --project` checks that and names the cards' folder.
 func (ctx Context) For(call context.Context, folder string) (tasks.Store, string, error) {
+	if folder != "" {
+		folder = ctx.Resolve(folder)
+	}
 	found, err := ctx.workspace(call, folder)
 	if err != nil {
 		return tasks.Store{}, "", err
@@ -63,16 +67,20 @@ func (ctx Context) For(call context.Context, folder string) (tasks.Store, string
 	if err != nil {
 		return tasks.Store{}, "", err
 	}
-	project, err := gitinfo.ProjectID(resolve(ctx.Cwd, folder), ctx.Env)
+	project, err := gitinfo.ProjectID(ctx.Resolve(folder), ctx.Env)
 	return store, project, err
 }
 
-// resolve is a folder given on the command line, from the current folder; "" is the current folder.
-func resolve(cwd, folder string) string {
+// Resolve is a folder given on the command line, `~` read as kb note reads it, from the current folder; "" is the
+// current folder.
+func (ctx Context) Resolve(folder string) string {
+	if expanded, err := paths.Expand(folder, ctx.Env); err == nil {
+		folder = expanded
+	}
 	if filepath.IsAbs(folder) {
 		return folder
 	}
-	return filepath.Join(cwd, folder)
+	return filepath.Join(ctx.Cwd, folder)
 }
 
 // Sign is the signature `kb sign` gives a write from here, as a note's (docs/design.md §4.10).
@@ -117,15 +125,21 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 	if err := ctx.CheckTasks(args); err != nil {
 		return "", err
 	}
-	store, err := ctx.Store(call)
+	var store tasks.Store
+	var project string
+	var err error
+	if folder := ctx.Resolve(args.Project); args.Project != "" && isDir(folder) {
+		// a folder, as kb note's --project: its project, which must be in this workspace, as kb paths checks
+		store, project, err = ctx.For(call, folder)
+	} else {
+		store, err = ctx.Store(call)
+		project = args.Project // a project id as given
+		if err == nil && project == "" && !args.AllProjects {
+			project, err = gitinfo.ProjectID(ctx.Cwd, ctx.Env)
+		}
+	}
 	if err != nil {
 		return "", err
-	}
-	project := ""
-	if !args.AllProjects {
-		if project, err = ctx.projectOf(args.Project); err != nil {
-			return "", err
-		}
 	}
 	entries, err := store.List()
 	if err != nil {
@@ -150,15 +164,9 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 	return untrusted(tasksHeader, "kb-tasks", lines.String()), nil
 }
 
-// projectOf is --project as a list takes it: a folder's project where it names a folder, else a project id as given.
-func (ctx Context) projectOf(project string) (string, error) {
-	if project == "" {
-		return gitinfo.ProjectID(ctx.Cwd, ctx.Env)
-	}
-	if info, err := os.Stat(resolve(ctx.Cwd, project)); err == nil && info.IsDir() {
-		return gitinfo.ProjectID(resolve(ctx.Cwd, project), ctx.Env)
-	}
-	return project, nil
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // Task is one card, its file as read and its attachments' names, under its header; a card kb can't read or refuses
@@ -196,10 +204,25 @@ func (ctx Context) Task(call context.Context, id string) (string, error) {
 	return untrusted(taskHeader, "kb-task", text), nil
 }
 
-// oneLine keeps a value an agent wrote on its line of a list, with no control character, such as a terminal's
-// escape, to reach the user's terminal.
+// oneLine keeps a value an agent wrote on its line of a list, as shown.py's shown does: every character that acts
+// instead of showing (Unicode's Cc, Cf, Zl and Zp), such as a terminal's escape or a bidi override that could
+// reorder the line, is written as an escape.
 func oneLine(text string) string {
-	return strings.Join(strings.FieldsFunc(text, func(r rune) bool {
-		return unicode.IsControl(r) || r == ' ' || r == ' '
-	}), " ")
+	var b strings.Builder
+	for _, r := range text {
+		switch {
+		case r == '\t' || !unseen(r):
+			b.WriteRune(r)
+		case r <= 0xff:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r <= 0xffff:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		}
+	}
+	return b.String()
 }
+
+// unseen is shown.py's UNSEEN: a rune of a category that acts rather than shows.
+func unseen(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }
