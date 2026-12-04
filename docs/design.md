@@ -1,6 +1,6 @@
 # agent-fabric — design
 
-Status: draft v0.8, 2026-12-03 (v0.3 had two review rounds; v0.4 put the CLI agents first and added the CLI
+Status: draft v0.8, 2026-12-04 (v0.3 had two review rounds; v0.4 put the CLI agents first and added the CLI
 capture check, §4.1; v0.5 adds agent notes, §4.10; v0.6 rebuilds ingest around notes, §4.7; v0.7 splits a machine into
 workspaces, lets each choose its ingest backend, and sets up through `kb setup`, §4.11; v0.8 adds task cards, §4.12).
 Name: agent-fabric; CLI: `kb`.
@@ -1106,7 +1106,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb loop close <id>` | — | (CLI only; agents can't close loops) |
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
-| `kb task list [--status S] [--project P]`, `kb task show <id>` | `list_tasks(project?, status?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (planned, §4.12) |
+| `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (planned, §4.12) |
 | `kb task add\|move\|comment\|attach …` | — | the card's id, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, planned, §4.12) |
 | `kb-go hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
 | `kb ingest`, `kb lint`, `kb prune`, `kb retro`, `kb reindex`, `kb doctor` | — | maintenance (§4.7) |
@@ -1627,6 +1627,7 @@ id: "t3f9a01"
 title: "Flaky test in the parser suite"
 project: "github.com/example/demo"
 assignee: "Codex"
+agent: {"name": "Claude Code", "from": "env"}
 created: "2026-12-02T08:00:00Z"
 refs: ["tests/test_parse.py"]
 loop: null
@@ -1665,14 +1666,16 @@ Reproduced with --count 50.
   card is edited by hand rarely and the loss is visible. A move is one line in a diff. The writer lives in kb-go, so
   the panel and the CLI share one: `kb task`, and `kb note --task` below, hand their writes to it as the commands in
   §6 do.
-- **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [-]` (the description
-  comes on stdin) creates a folder exclusively, drawing a new id on a clash, as a note does. `kb task move <id>
-  <status>` takes only a lane's name. `kb task comment <id> ["text" | -]` is signed as a note is (§4.10). `kb task
-  attach <id> <file>` copies a file in by its own name, which must pass the attachment check (below), under the
-  card's lock, created exclusively, so it never replaces the card or an earlier attachment. A name already taken gets the next free one (`screenshot-2.png`), which kb prints. `kb task list [--status S]
-  [--project P]` and `kb task show <id>` print under the untrusted header, between markers drawn new for each answer,
-  as `kb inbox` does. The MCP server gets
-  `list_tasks` and `get_task`, which only read (§4.9). There is no delete: a card stays in `done` until archiving is
+- **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [--agent A] [-]` (the
+  description comes on stdin) creates a folder exclusively, drawing a new id on a clash, as a note does, and signs
+  the card in an `agent` field the way a note is signed (§4.10). `kb task move <id> <status>` takes only a lane's
+  name. `kb task comment <id> [--agent A] ["text" | -]` is signed as a note is, so a person in their own terminal
+  gives `--agent` with their name. `kb task attach <id> <file>` copies a file in by its own name, which must pass
+  the attachment check (below), under the card's lock, created exclusively, so it never replaces the card or an
+  earlier attachment. A name already taken gets the next free one (`screenshot-2.png`), which kb prints. `kb task
+  list [--status S] [--project P | --all-projects]` lists the current project's cards by default, as `kb inbox`
+  does, and it and `kb task show <id>` print under the untrusted header, between markers drawn new for each answer.
+  The MCP server gets `list_tasks` and `get_task`, which only read, with the same defaults (§4.9). There is no delete: a card stays in `done` until archiving is
   decided (§11).
 - **Loop to card** (decided 2026-12-03): `kb task add --from-loop <id>` makes a card from an open loop. Its title is
   taken from the loop's rule and subject, its project from the loop, and it records `loop: <id>` and a `loop:<id>`
@@ -1697,8 +1700,9 @@ Reproduced with --count 50.
   keeps notes and cards has no board, and uses `kb task list`. That's accepted for now.
 - **Every file is the agent's** (decided 2026-12-04). An agent can write `tasks/`, while the board, the MCP server,
   the backup and the user's own `kb` run outside its sandbox. So kb treats every file under `tasks/` as an agent
-  controls it, as the rules treat a checkout's files (§7). It follows no link to a file the agent couldn't reach
-  itself, symbolic or hard. It opens only regular files, without blocking, and its own lock and new files can't be
+  controls it, as the rules treat a checkout's files (§7). It follows no symbolic link along a path, and refuses a
+  `card.md` or attachment with more than one hard link, as either could lead to a file the agent couldn't read
+  itself. It opens only regular files, without blocking, and its own lock and new files can't be
   used to hang or redirect a write. A file it refuses is never read, written, served or backed up. A refused card
   still shows by its id with the reason it was refused, and the backup says what it left out. The exact checks belong
   to the implementation, where each case the reviews of this section named is a test: a symbolic or hard link, an
@@ -1822,7 +1826,7 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   write a card's file directly, past `kb`'s signatures and escaping. `kb` gives their text to an agent only through
   `kb task list`, `kb task show` and kb-go's read-only tools, under the untrusted header between markers drawn new
   for each answer, though an agent can also read the folder itself. kb treats every file under `tasks/` as the
-  agent's, following no link to a file the agent couldn't reach itself (§4.12). So, like a note's, a card's text
+  agent's: it follows no symbolic link and refuses a file with more than one hard link (§4.12). So, like a note's, a card's text
   reaches the model of the agent that reads it, and that model's vendor, with no gitleaks pass, while ingest's model
   doesn't read cards and the wiki doesn't take them. The panel shows card text escaped, as plain text, and serves an
   attachment only if it passes §4.12's checks (its name, and that rule), with `nosniff`: inline only as PNG, JPEG,
@@ -2053,8 +2057,8 @@ its lane, comments appended and attachments beside it. They are kept per workspa
 they're about. An open loop can be made into a card, and a `status` note about a task becomes a comment on its card
 (§4.12).
 
-Decided 2026-12-04: kb treats every file under a workspace's `tasks/` as an agent controls it, and follows no link,
-symbolic or hard, to a file the agent couldn't reach itself. The design states that rule, and the implementation's
+Decided 2026-12-04: kb treats every file under a workspace's `tasks/` as an agent controls it: it follows no
+symbolic link and refuses a card or attachment with more than one hard link. The design states that rule, and the implementation's
 tests hold the cases that review rounds named, as the rounds kept finding more of them in the design's text (§4.12).
 
 Open (2026-12-03), for task cards (§4.12):
