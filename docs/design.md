@@ -1106,7 +1106,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb loop close <id>` | — | (CLI only; agents can't close loops) |
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
-| `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (planned, §4.12) |
+| `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (planned, §4.12) |
 | `kb task add\|move\|comment\|attach …` | — | the card's id, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, planned, §4.12) |
 | `kb-go hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
 | `kb ingest`, `kb lint`, `kb prune`, `kb retro`, `kb reindex`, `kb doctor` | — | maintenance (§4.7) |
@@ -1668,20 +1668,22 @@ Reproduced with --count 50.
   §6 do.
 - **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [--agent A] [-]` (the
   description comes on stdin) creates a folder exclusively, drawing a new id on a clash, as a note does, and signs
-  the card in an `agent` field the way a note is signed (§4.10). `kb task move <id> <status>` takes only a lane's
-  name. `kb task comment <id> [--agent A] ["text" | -]` is signed as a note is, so a person in their own terminal
-  gives `--agent` with their name. `kb task attach <id> <file>` copies a file in by its own name, which must pass
-  the attachment check (below), under the card's lock, created exclusively, so it never replaces the card or an
-  earlier attachment. A name already taken gets the next free one (`screenshot-2.png`), which kb prints. `kb task
-  list [--status S] [--project P | --all-projects]` lists the current project's cards by default, as `kb inbox`
-  does, and it and `kb task show <id>` print under the untrusted header, between markers drawn new for each answer.
-  The MCP server gets `list_tasks` and `get_task`, which only read, with the same defaults (§4.9). There is no delete: a card stays in `done` until archiving is
+  the card in an `agent` field the way a note is signed, with the same rules and limits (§4.10). A card without
+  `agent`, as one written by hand, still passes the check. `kb task move <id> <status>` takes only a lane's name.
+  `kb task comment <id> [--agent A] ["text" | -]` is signed as a note is (§4.10). `kb task attach <id> <file>`
+  copies a file in by its own name, which must pass the attachment check (below), under the card's lock, created
+  exclusively, so it never replaces the card or an earlier attachment. A name already taken gets the next free one
+  (`screenshot-2.png`), which kb prints. `kb task list [--status S] [--project P | --all-projects]` lists the
+  current project's cards by default, as `kb inbox` does, and it and `kb task show <id>` print under the untrusted
+  header, between markers drawn new for each answer. The MCP server gets `list_tasks`, with the same filters and
+  default, and `get_task`, both read-only (§4.9). There is no delete: a card stays in `done` until archiving is
   decided (§11).
 - **Loop to card** (decided 2026-12-03): `kb task add --from-loop <id>` makes a card from an open loop. Its title is
   taken from the loop's rule and subject, its project from the loop, and it records `loop: <id>` and a `loop:<id>`
-  ref. It takes any loop of the current folder's workspace, so the card and the loop share a workspace. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card each keep
-  their own state, and the panel marks a loop that has a card. Whether finishing the card should dismiss its loop is
-  still open (§11).
+  ref, signed as any `kb task add` is. It takes any loop of the current folder's workspace, so the card and the loop
+  share a workspace. It reads `state.db` without writing to it, and the loop is left as it is. The loop and the card
+  each keep their own state, and the panel marks a loop that has a card. Whether finishing the card should dismiss
+  its loop is still open (§11).
 - **Status notes become comments** (decided 2026-12-03): `kb note --kind status --task <id> "text"` appends a comment
   to the card instead of writing to the inbox, with a note's signature, length limit and escaping. It takes the
   current folder's workspace's card, and refuses `--machine`. The skill sends a
@@ -1692,8 +1694,8 @@ Reproduced with --count 50.
   panel lists every workspace's loops, with each card's workspace on it and a choice of one workspace at a time. It
   answers only to the panel's host names, as the loops do. A move or comment must come from the panel's own page, by
   its Origin, and goes through the same writer as `kb task`. The page has no login, so a comment from it is signed
-  `panel`, whoever typed it, and `kb` refuses `panel` as an agent's name. The board shows card text as plain text, as the panel shows drafts (§4.8), so nothing
-  in it renders as a heading or a link. It reads the cards again each time it's loaded, and doesn't watch `tasks/`,
+  `panel`, whoever typed it, and `kb` refuses `panel` as an agent's name. The board shows card text as plain text,
+  as the panel shows drafts (§4.8), so nothing in it renders as a heading or a link. It reads the cards again each time it's loaded, and doesn't watch `tasks/`,
   as the panel watches `state.db`. A move from the page carries a hash of the card the page showed, and is
   refused if the card has changed since, so a page left open can't undo a newer move or skip a newer comment.
   The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
@@ -1826,7 +1828,7 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   write a card's file directly, past `kb`'s signatures and escaping. `kb` gives their text to an agent only through
   `kb task list`, `kb task show` and kb-go's read-only tools, under the untrusted header between markers drawn new
   for each answer, though an agent can also read the folder itself. kb treats every file under `tasks/` as the
-  agent's: it follows no symbolic link and refuses a file with more than one hard link (§4.12). So, like a note's, a card's text
+  agent's: it follows no symbolic link and refuses a `card.md` or attachment with more than one hard link (§4.12). So, like a note's, a card's text
   reaches the model of the agent that reads it, and that model's vendor, with no gitleaks pass, while ingest's model
   doesn't read cards and the wiki doesn't take them. The panel shows card text escaped, as plain text, and serves an
   attachment only if it passes §4.12's checks (its name, and that rule), with `nosniff`: inline only as PNG, JPEG,
