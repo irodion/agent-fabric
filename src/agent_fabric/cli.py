@@ -151,7 +151,6 @@ def _paths(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
         "pages": pages,
         "index": str(workspace.index(ctx.env)),
         "tasks": str(workspace.tasks(ctx.env)),
-        "workspace": workspace.key,  # how state.db names it, for a card made from a loop (§4.12)
     }
     if args.project is not None:
         # Where kb writes the project's pages, so kb-go never turns a project id into a path itself.
@@ -239,7 +238,7 @@ def _notes_command(args: argparse.Namespace, ctx: Context) -> Result:
     if args.command == "loops":
         return _loops(args, workspace, ctx)
     if args.command == "loop":
-        return _loop_close(args.id, workspace, ctx)
+        return (_loop_close if args.action == "close" else _loop_show)(args.id, workspace, ctx)
     inbox = Inbox(workspace.inbox(ctx.env))
     return _note(args, workspace, inbox, ctx) if args.command == "note" else _inbox(args, workspace, inbox, ctx)
 
@@ -250,8 +249,8 @@ def _loop_parsers(commands: "argparse._SubParsersAction[_Parser]") -> None:
     loops_cmd.add_argument("--project", help="a project id, or a folder (default: the current one)")
     loops_cmd.add_argument("--all", action="store_true", help="closed and dismissed loops too")
     loops_cmd.add_argument("--flags", action="store_true", help="also the latest flags of rules that open no loop")
-    loop_cmd = commands.add_parser("loop", help="kb loop close <id>: dismiss a loop")
-    loop_cmd.add_argument("action", choices=("close",))
+    loop_cmd = commands.add_parser("loop", help="kb loop close <id>: dismiss a loop; kb loop show <id>: it as JSON")
+    loop_cmd.add_argument("action", choices=("close", "show"))
     loop_cmd.add_argument("id", help="as kb loops lists it, such as L12")
 
 
@@ -293,14 +292,11 @@ def _evidence(item: Evidence) -> str:
 def _loop_close(value: str, workspace: Workspace, ctx: Context) -> Result:
     """`kb loop close <id>`: a person dismisses a loop. Agents can't: kb-go offers no such tool, and an agent's
     sandbox can't write `state.db` (docs/design.md §4.9)."""
-    loop_id = value.removeprefix("L")
-    path = state_db(ctx.env)
-    if not (loop_id.isascii() and loop_id.isdigit()) or not path.is_file():
-        raise UsageError(f"no loop {value} in this workspace: kb loops --all lists them")
+    loop_id, path = _loop_id(value, ctx)
     try:
         db = open_state(path, write=True)
         try:
-            dismissed = Loops(db).dismiss(int(loop_id), workspace.key, ctx.now)
+            dismissed = Loops(db).dismiss(loop_id, workspace.key, ctx.now)
         finally:
             db.close()
     except sqlite3.Error as e:
@@ -310,7 +306,35 @@ def _loop_close(value: str, workspace: Workspace, ctx: Context) -> Result:
             return Result(1, "", f"kb: can't write {tilde(path, ctx.env)}: {e}; run it outside a sandbox\n")
     if not dismissed:
         raise UsageError(f"no loop {value} in this workspace: kb loops --all lists them")
-    return Result(0, f"kb: L{int(loop_id)} dismissed\n", "")
+    return Result(0, f"kb: L{loop_id} dismissed\n", "")
+
+
+def _loop_id(value: str, ctx: Context) -> tuple[int, Path]:
+    """A loop's id as `kb loops` lists it (`L12`, or `12`), and `state.db`, which has to exist to hold one."""
+    loop_id = value.removeprefix("L")
+    path = state_db(ctx.env)
+    if not (loop_id.isascii() and loop_id.isdigit()) or not path.is_file():
+        raise UsageError(f"no loop {value} in this workspace: kb loops --all lists them")
+    return int(loop_id), path
+
+
+def _loop_show(value: str, workspace: Workspace, ctx: Context) -> Result:
+    """`kb loop show <id>`: a loop of the current folder's workspace as JSON, for the card kb-go's `kb task add
+    --from-loop` makes from it, so that state.db has one reader until fabricd's port (docs/design.md §4.12, §6)."""
+    loop_id, path = _loop_id(value, ctx)
+    try:
+        db = open_state(path)
+        try:
+            found = Loops(db).one(loop_id, workspace.key)
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        if "no such table" not in str(e):  # else fabricd hasn't kept a loop yet
+            return Result(1, "", f"kb: can't read {tilde(path, ctx.env)}: {e}\n")
+        found = None
+    if found is None:
+        raise UsageError(f"no loop {value} in this workspace: kb loops --all lists them")
+    return Result(0, json.dumps(found, ensure_ascii=False) + "\n", "")
 
 
 def _unreadable_config(e: OSError | ValueError, env: Mapping[str, str]) -> Result:

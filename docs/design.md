@@ -1104,6 +1104,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb show <path\|session[#ordinal]>` | `get_page(path)` | full digest or wiki page; with `#ordinal`, that message's full output from agentsview |
 | `kb loops [--all]` | `open_loops(project?)` | loops with evidence |
 | `kb loop close <id>` | — | (CLI only; agents can't close loops) |
+| `kb loop show <id>` | — | the loop as JSON, for `kb task add --from-loop` (CLI only, built, §4.12) |
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
 | `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (the CLI built, the tools planned, §4.12) |
@@ -1739,11 +1740,10 @@ Reproduced with --count 50.
   file opened. A hard link whose other name was removed has one link again, so kb can't tell it from the card's own
   file and takes it as one: only the agent's path reaches it now. Each case the reviews named is a test in
   `go/internal/tasks`.
-- **Built** (2026-12-04): `kb task add --from-loop <id>`, the id as `kb loops` prints it (`L3`) or bare. kb-go reads
-  the loop from `state.db` read-only, as `kb loops` does (immutable while no writer has it open, since a sandbox
-  can't make the `-shm` file), where its `workspace` is the one `kb paths` now names (a root, or `''` for the
-  default), so a loop of another workspace is refused as one that doesn't exist. A closed or dismissed loop is
-  refused too. The title is `<rule>: <subject>`, the
+- **Built** (2026-12-04): `kb task add --from-loop <id>`, the id as `kb loops` prints it (`L3`) or bare. kb-go asks
+  the Python `kb loop show <id>` for the loop, as it runs `kb loops` (§4.9), so `state.db` keeps one reader until
+  fabricd's port (§6): it prints the current folder's workspace's loop as JSON, read-only, and exits 2 on another
+  workspace's or none. A closed or dismissed loop is refused too. The title is `<rule>: <subject>`, the
   description, `--ref`, `--assignee` and `--agent` are as for any card, and `--title`, `--project` and `--machine`
   are refused beside it. A loop may have more than one card: nothing marks it yet, which the panel's mark will.
 

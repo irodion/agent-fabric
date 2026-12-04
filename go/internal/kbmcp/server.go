@@ -485,7 +485,6 @@ type workspace struct {
 	Index   string            `json:"index"`
 	Tasks   string            `json:"tasks"`
 	Project map[string]string `json:"project"`
-	Key     *string           `json:"workspace"` // how state.db names it: its root, "" for the default
 }
 
 func (ctx Context) workspace(call context.Context, project string) (workspace, error) {

@@ -167,6 +167,14 @@ class Loops:
             )
         return done.rowcount == 1
 
+    def one(self, loop_id: int, workspace: str) -> dict[str, object] | None:
+        """A loop of the workspace, as `kb loop show` gives it for a card (docs/design.md §4.12); None without one."""
+        row = self._db.execute(
+            "SELECT id, project, rule, subject, status FROM loops WHERE id = ? AND workspace = ?",
+            (loop_id, workspace),
+        ).fetchone()
+        return dict(row) if row else None
+
     def listed(self, workspace: str, project: str, *, everything: bool = False) -> list[Loop]:
         """The project's open loops in the workspace, oldest first; with `everything`, closed and dismissed too."""
         rows = self._db.execute(
