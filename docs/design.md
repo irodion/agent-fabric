@@ -1107,7 +1107,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
 | `kb task list [--status S] [--project P]`, `kb task show <id>` | `list_tasks(project?, status?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (planned, §4.12) |
-| `kb task add\|move\|comment\|attach …` | — | the card's id, and for `attach` the name it stored (CLI only, planned, §4.12) |
+| `kb task add\|move\|comment\|attach …` | — | the card's id, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, planned, §4.12) |
 | `kb-go hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
 | `kb ingest`, `kb lint`, `kb prune`, `kb retro`, `kb reindex`, `kb doctor` | — | maintenance (§4.7) |
 
@@ -1430,7 +1430,7 @@ checks[9]{status,check,path,detail}:
   ok,inbox,~/.local/share/agent-fabric/inbox,writable
   ok,skill,~/.claude/skills/kb-note/SKILL.md,for Claude Code and Cursor CLI
   missing,skill,~/.agents/skills/kb-note/SKILL.md,for Codex and Copilot CLI
-  ok,sandbox,~/.claude/settings.json,Claude Code can write the inbox and tasks
+  ok,sandbox,~/.claude/settings.json,Claude Code can write the inbox
   problem,sandbox,~/.codex/config.toml,kb can't add the inbox to sandbox_workspace_write.writable_roots without changing other lines
   ok,hooks,~/.claude/settings.json,"start and stop; last ran 2026-11-02 17:04"
   missing,hooks,~/.codex/hooks.json,start and stop
@@ -1696,14 +1696,21 @@ Reproduced with --count 50.
   keeps notes and cards has no board, and uses `kb task list`. That's accepted for now.
 - **Links.** Every read and write of `tasks/` by kb (`kb task`, `kb note --task`, the MCP tools, the board and the
   backup) goes by a path with no symbolic link along it, `tasks/` and the card's folder included, opened so that a
-  swap can't redirect it, as the rules read a checkout's files (§7). A `card.md` reached through a link is
-  unreadable, so no writer touches it, and such an attachment isn't served or backed up. An agent can write
-  `tasks/`, while the board, the MCP server, the backup and the user's own `kb` run outside its sandbox: a link
-  would let them read or write a path the sandbox hides from the agent. A hard link needs no such rule, since an
-  agent can only make one to a file its sandbox lets it reach, which it could as well copy in.
+  swap can't redirect it, as the rules read a checkout's files (§7). A card or attachment reached through a
+  symbolic link is skipped: no writer touches it, the board doesn't show it and the backup doesn't copy it. Every
+  other card is backed up, one that fails the field check included. An agent can write `tasks/`, while the board,
+  the MCP server, the backup and the user's own `kb` run outside its sandbox: a link would let them read or write a
+  path the sandbox hides from the agent. The writer creates its new file and its lock exclusively, never opening a
+  name already there, so a hard link an agent left under one of those names can't make kb write into another file.
+- **Hard links** (decided 2026-12-04): only the board refuses a card or attachment with more than one hard link. A
+  hard link stays live, so an agent able to link a file it can't read could have the board serve it, and every later
+  version of it, to whoever reaches the panel. `kb task`, the MCP tools and the backup read hard-linked cards,
+  because a snapshot backup that hard-links `tasks/` (rsnapshot, `rsync --link-dest`) would otherwise make every card
+  unreadable. They answer only the agent or the user on this machine, while the board serves other devices.
 - **Attachments.** An attachment is a plain file directly in its card's folder, with a name that passes the check:
   a plain name, no dotfile, not `card.md`. `kb task attach` refuses a file whose name fails it, with exit 2. The
-  board serves only an attachment that passes it and the link rule, always with `X-Content-Type-Options: nosniff`.
+  board serves only an attachment that passes it, the link rule and the hard-link rule, always with
+  `X-Content-Type-Options: nosniff`.
   It shows one inline only as PNG, JPEG, GIF or WebP, and only when its first bytes match that type. Anything else, SVG included, is sent with `Content-Disposition:
   attachment`, never rendered as a page. A prototype board over synthetic cards checked the format and these rules in
   a real browser (2026-12-03).
@@ -1819,8 +1826,9 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   `kb task list`, `kb task show` and kb-go's read-only tools, under the untrusted header between markers drawn new
   for each answer, though an agent can also read the folder itself. So, like a note's, a card's text reaches the model of the agent that reads it, and that model's vendor, with
   no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. The panel shows card
-  text escaped, as plain text, and serves an attachment only as a plain file in its card's own folder, not a
-  dotfile, by a path with no link along it (§4.12), with `nosniff`: inline only as PNG, JPEG, GIF or WebP whose first bytes match, and anything else, SVG included, as a
+  text escaped, as plain text, and serves an attachment only as a plain file in its card's own folder, with a
+  name that passes §4.12's check (no dotfile, not `card.md`), by a path with no symbolic link along it and with one
+  hard link only (§4.12), with `nosniff`: inline only as PNG, JPEG, GIF or WebP whose first bytes match, and anything else, SVG included, as a
   download. A card is kept in its workspace, not in a repo.
 - Agent notes (§4.10) can carry a prompt injection from whatever the agent read. They are labelled untrusted, never
   injected into prompts (the start hook gives only their count and the project id), and reach the wiki only through
@@ -2046,6 +2054,10 @@ Decided 2026-12-03: work that spans sessions gets task cards, `fabric.task/1`, a
 its lane, comments appended and attachments beside it. They are kept per workspace beside the inbox, not in the repo
 they're about. An open loop can be made into a card, and a `status` note about a task becomes a comment on its card
 (§4.12).
+
+Decided 2026-12-04: only the board refuses a task card or attachment with more than one hard link, since it serves
+other devices; kb's commands, its MCP tools and the backup read them, so a hard-link snapshot backup doesn't make every
+card unreadable (§4.12).
 
 Open (2026-12-03), for task cards (§4.12):
 
