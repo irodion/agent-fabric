@@ -71,7 +71,10 @@ func (s Store) List() ([]Entry, error) {
 		return nil, err
 	}
 	defer root.Close()
-	names, _ := root.Readdirnames(-1)
+	names, err := root.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("can't list the tasks folder: %w", err)
+	}
 	var entries []Entry
 	for _, name := range names {
 		if !ValidID(name) {
@@ -133,13 +136,12 @@ func (s Store) Get(id string) (Entry, error) {
 func (s Store) entry(root *os.File, id string) (Entry, error) {
 	entry := Entry{ID: id}
 	folder, err := openDir(root, id)
-	if err != nil {
-		var refused *Refused
-		if errors.As(err, &refused) {
-			entry.Problem = "refused: " + refused.Reason
-			return entry, nil
-		}
+	if errors.Is(err, ErrNoCard) {
 		return entry, err
+	}
+	if err != nil { // refused, or one kb can't open: listed with why
+		entry.Problem = problem(err)
+		return entry, nil
 	}
 	defer folder.Close()
 	card, text, err := readCard(folder, id)
@@ -184,9 +186,12 @@ func readCard(folder *os.File, id string) (Card, string, error) {
 // attachments are the files beside the card whose names pass the check, each with why kb refuses it, if it does;
 // a folder, a dotfile and any other name aren't attachments.
 func attachments(folder *os.File) []Attachment {
-	names, _ := folder.Readdirnames(-1)
+	names, err := folder.Readdirnames(-1)
 	slices.Sort(names)
 	var found []Attachment
+	if err != nil { // shown, so a short list doesn't pass for the whole one
+		found = append(found, Attachment{Name: "?", Problem: "can't list them all: " + err.Error()})
+	}
 	for _, name := range names {
 		if !ValidAttachment(name) {
 			continue

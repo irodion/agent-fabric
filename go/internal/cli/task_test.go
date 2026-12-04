@@ -288,3 +288,22 @@ func TestAHelpWordAfterACardsIdIsAComment(t *testing.T) {
 		t.Fatalf("help: %+v", got)
 	}
 }
+
+func TestHelpAmongACommandsOptionsPrintsTheUsage(t *testing.T) {
+	ctx, _ := taskKB(t)
+	id := addCard(t, ctx, "--title", "A card")
+	for _, args := range [][]string{{"list", "--status", "doing", "--help"}, {"comment", id, "-h"}, {"add", "--title", "x", "-h"}} {
+		if got := task(ctx, "", args...); got.code != 0 || !strings.Contains(got.stdout, "kb task") {
+			t.Errorf("%v: %+v", args, got)
+		}
+	}
+}
+
+func TestAddRefusesAnEmptyOrNonUTF8Value(t *testing.T) {
+	ctx, _ := taskKB(t)
+	for _, args := range [][]string{{"--title", "T", "--project="}, {"--title", "T", "--ref", "a\xff.py"}, {"--title", "T", "--assignee", "\xff"}} {
+		if got := task(ctx, "", append([]string{"add"}, args...)...); got.code != 2 {
+			t.Errorf("%q: %+v", args, got)
+		}
+	}
+}

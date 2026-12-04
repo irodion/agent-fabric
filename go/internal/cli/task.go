@@ -39,7 +39,7 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, taskUsage)
 		return 2
 	}
-	// Help only in the command's place or right after it: later, -h can be a comment's text.
+	// Help in the command's place, right after it, or among a command's options; after --, -h is text.
 	if help := []string{"-h", "--help"}; slices.Contains(help, args[0]) || (len(args) > 1 && slices.Contains(help, args[1])) {
 		fmt.Fprintln(stdout, taskUsage)
 		return 0
@@ -50,6 +50,9 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 	var refusal *kbmcp.Refusal
 	var bad *tasks.BadName
 	switch {
+	case errors.Is(err, errHelp):
+		fmt.Fprintln(stdout, taskUsage)
+		return 0
 	case err == nil:
 		fmt.Fprint(stdout, out)
 		return 0
@@ -66,6 +69,9 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 }
 
 func usagef(format string, args ...any) error { return usageError{fmt.Errorf(format, args...)} }
+
+// errHelp is a -h or --help among a command's options.
+var errHelp = errors.New("help")
 
 func now(ctx kbmcp.Context) time.Time {
 	if ctx.Now != nil {
@@ -100,8 +106,11 @@ func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string
 		return taskAttach(call, rest[0], rest[1], ctx)
 	case "list":
 		var list kbmcp.TasksArgs
-		words, _, err := options(rest, map[string]*string{"--status": &list.Status, "--project": &list.Project},
+		words, help, err := options(rest, map[string]*string{"--status": &list.Status, "--project": &list.Project},
 			map[string]*bool{"--all-projects": &list.AllProjects})
+		if help {
+			return "", errHelp
+		}
 		if err == nil && len(words) > 0 {
 			err = fmt.Errorf("takes no words: %q", strings.Join(words, " "))
 		}
@@ -136,6 +145,9 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 			machine = true
 			continue
 		}
+		if arg == "-h" || arg == "--help" {
+			return "", errHelp
+		}
 		name, value, joined := strings.Cut(arg, "=")
 		target := map[string]*string{"--title": &title, "--project": &folder, "--assignee": &assignee,
 			"--agent": &agent, "--ref": nil}
@@ -152,6 +164,12 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 			}
 			i++
 			value = args[i]
+		}
+		if value == "" { // --project= would otherwise mean the current folder's
+			return "", usagef("%s needs a value", name)
+		}
+		if !utf8.ValidString(value) { // JSON would write U+FFFD for it, another value than the one given
+			return "", usagef("%s isn't UTF-8", name)
 		}
 		if slot == nil {
 			refs = append(refs, value)
@@ -176,8 +194,8 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 		}
 		description = string(data)
 	}
-	if !utf8.ValidString(title + description) {
-		return "", usagef("the title or description isn't UTF-8")
+	if !utf8.ValidString(description) {
+		return "", usagef("the description isn't UTF-8")
 	}
 	project := notes.Machine
 	if !machine {
@@ -220,7 +238,10 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 // taskComment is `kb task comment`: text at the card's end, signed as a note is and as long as one at most.
 func taskComment(call context.Context, args []string, ctx kbmcp.Context) error {
 	var agent string
-	words, _, err := options(args, map[string]*string{"--agent": &agent}, nil)
+	words, help, err := options(args, map[string]*string{"--agent": &agent}, nil)
+	if help {
+		return errHelp
+	}
 	if err == nil && len(words) != 2 {
 		err = errors.New(`takes a card's id and the text, or - to read it from stdin`)
 	}

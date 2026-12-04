@@ -1729,7 +1729,9 @@ Reproduced with --count 50.
   per card, its id, lane, title and project, and a card kb can't read or refuses whatever the filters. `kb task add`
   makes `tasks/` where `kb doctor --fix` hasn't, which works only outside a sandbox; neither `tasks/` nor the
   `.fabric/` above it may be a link. `--fix` extends the `writable_roots` line an earlier kb wrote with the inbox
-  alone, and leaves a list with the user's own roots to them. Each open under `tasks/` is
+  alone, and leaves a list with the user's own roots to them. A heading is escaped inside a code fence too, where
+  it shows its backslash: kb splits a card by lines, not markdown, so an unclosed fence can't hide a heading from
+  it. Each open under `tasks/` is
   relative to the folder already opened, with `O_NOFOLLOW` and without blocking, and the checks are made on the
   file opened. A hard link whose other name was removed has one link again, so kb can't tell it from the card's own
   file and takes it as one: only the agent's path reaches it now. Each case the reviews named is a test in

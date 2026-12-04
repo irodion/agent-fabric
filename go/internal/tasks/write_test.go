@@ -482,3 +482,38 @@ func TestACarriageReturnOrAnUnderlineCantStartAHeading(t *testing.T) {
 		t.Fatalf("card.md:\n%q", got)
 	}
 }
+
+func TestACardFolderKbCantOpenIsListedWithWhy(t *testing.T) {
+	store := newStore(t)
+	id := add(t, store, "a", "todo")
+	folder := filepath.Join(store.Dir, id)
+	must(t, os.Chmod(folder, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	entries, err := store.List()
+	must(t, err)
+	if len(entries) != 1 || entries[0].Card != nil || !strings.Contains(entries[0].Problem, "permission denied") {
+		t.Fatalf("entries %+v", entries)
+	}
+}
+
+func TestACardWhoseFrontMatterEndsTheFileIsReadable(t *testing.T) {
+	store := newStore(t)
+	id := add(t, store, "a", "todo")
+	text := strings.TrimSuffix(read(t, store, id), "## Comments\n")
+	must(t, os.WriteFile(filepath.Join(store.Dir, id, "card.md"), []byte(strings.TrimSuffix(text, "\n")), 0o644))
+	if entry, _ := store.Get(id); entry.Card == nil {
+		t.Fatalf("entry %+v", entry)
+	}
+}
+
+// The default workspace's data folder is the user's, not an agent's: it may be a link.
+func TestTheDefaultDataFolderMayBeALink(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "agent-fabric")
+	must(t, os.Symlink(real, link))
+	store := tasks.Store{Dir: filepath.Join(link, "tasks")}
+	must(t, store.Make())
+	if _, err := store.Add(tasks.Card{Title: "t", Project: "machine", Status: "todo"}, created); err != nil {
+		t.Fatal(err)
+	}
+}
