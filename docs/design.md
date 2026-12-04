@@ -1105,6 +1105,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb loops [--all]` | `open_loops(project?)` | loops with evidence |
 | `kb loop close <id>` | — | (CLI only; agents can't close loops) |
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
+| `kb note --kind status --task <id> "text"` | — | nothing: a comment on the card, by kb-go's writer (CLI only, built, §4.12) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
 | `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (the CLI built, the tools planned, §4.12) |
 | `kb task add\|move\|comment\|attach …` | — | the card's id and its file, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, built, §4.12) |
@@ -1747,6 +1748,14 @@ Reproduced with --count 50.
   `<rule>: <subject>`, the description, `--ref`, `--assignee` and `--agent` are as for any card, and `--title`,
   `--project` and `--machine` are refused beside it. A ref the card already holds, such as the loop's own, isn't
   written again, on any card. A loop may have more than one card: nothing marks it yet, which the panel's mark will.
+- **Built** (2026-12-04): `kb note --kind status --task <id> ["text" | -]`. The Python `kb note` refuses what a
+  comment can't carry, then runs kb-go's `kb task comment <id> [--agent A] -` with the text on stdin, so cards keep
+  one writer, which signs it through `kb sign` as any comment. kb-go's answer is passed on as it is: nothing on
+  success, and kb-go's refusal, such as for a card the workspace hasn't, with its exit code. Refused, with exit 2
+  and before kb-go runs: another kind, `--resolve`, `--ref` (a comment has no refs, so the evidence goes in the
+  text), `--machine` and `--project` (the card is the current folder's workspace's, found by its id), and text past
+  a note's 500 characters. The skill sends a task's progress to its card when the work has one, else to the repo's
+  task list as before; it doesn't tell agents to make cards.
 
 ## 5. Processes, ports, locations
 
@@ -1974,7 +1983,8 @@ panel's `/tasks` page; `list_tasks` and `get_task`. The design came first (2026-
 (2026-12-04): the card store and `kb task` in kb-go, which asks the Python `kb` for the tasks folder (`kb paths`) and
 a write's signature (`kb sign`), as §6 has a Go command do, and `kb doctor`'s `tasks` rows and write lists. The
 second is built too (2026-12-04): `kb task add --from-loop`, without the panel's mark on a loop that has a card,
-which comes with the board.
+which comes with the board. So is the third (2026-12-04): `kb note --kind status --task`, which hands the comment
+to kb-go's `kb task comment`, and the skill's change.
 
 **Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too (§11);
 the comparison with the `local` backend, then nightly on it (§10); `kb prune` and `kb retro`.

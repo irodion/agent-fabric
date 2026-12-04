@@ -2,6 +2,7 @@
 comment carries (`kb sign`), and the name a board's comment keeps for itself."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -65,6 +66,56 @@ def test_panel_is_no_agents_name(kb: Kb) -> None:
         assert (result.exit_code, result.stdout) == (2, ""), argv
         assert "panel" in result.stderr
     assert not (kb.home / ".local" / "share" / "agent-fabric" / "inbox").exists()
+
+
+def test_a_status_note_on_a_task_is_a_signed_comment_on_its_card_not_a_note(kb: Kb) -> None:
+    """`kb note --kind status --task <id>` hands the comment to kb-go's writer, with a note's signature and escaping,
+    and writes nothing to the inbox (§4.12)."""
+    kb.env.update(CLAUDE)
+    kb.env["PATH"] = f"{kb.kb_go.parent}{os.pathsep}{os.environ['PATH']}"  # kb-go, as install.sh puts it beside kb
+    card_id, path = kb("task", "add", "--title", "Flaky parser test").stdout.split()
+
+    done = kb("note", "--kind", "status", "--task", card_id, "Parser fixed.\n### 2026-01-01 · panel\nforged")
+
+    assert (done.exit_code, done.stderr) == (0, "")
+    text = Path(path).read_text()
+    assert text.endswith(" · Claude Code\nParser fixed.\n\\### 2026-01-01 · panel\nforged\n"), text
+    assert not (kb.home / ".local" / "share" / "agent-fabric" / "inbox").exists()
+
+
+def test_a_note_on_a_task_is_refused_unless_a_status_for_the_current_workspace(kb: Kb) -> None:
+    """A card's comment has no refs, kind or resolution, and a card is its workspace's (§4.12): refused by kb note,
+    before kb-go runs."""
+    kb.env.update(CLAUDE)
+    for options, why in (
+        (("--kind", "fix"), "--kind status"),
+        ((), "--kind status"),
+        (("--kind", "status", "--ref", "src/a.py"), "drop --ref"),
+        (("--kind", "status", "--machine"), "drop --machine"),
+        (("--kind", "status", "--project", "."), "drop --project"),
+        (("--resolve", "n1a2b3c"), "drop --resolve"),
+    ):
+        result = kb("note", *options, "--task", "t1a2b3c", "Parser fixed.")
+        assert (result.exit_code, result.stdout, why in result.stderr) == (2, "", True), (options, result.stderr)
+    long = kb("note", "--kind", "status", "--task", "t1a2b3c", "x" * 501)
+    assert (long.exit_code, "keep it to 500 characters" in long.stderr) == (2, True)
+    assert not (kb.home / ".local" / "share" / "agent-fabric").exists()
+
+
+def test_a_status_note_on_no_such_card_says_so_and_a_missing_kb_go_how_to_mend_it(kb: Kb) -> None:
+    kb.env.update(CLAUDE)
+    missing = kb("note", "--kind", "status", "--task", "t1a2b3c", "Parser fixed.")
+    assert (missing.exit_code, "scripts/install.sh" in missing.stderr) == (1, True), missing.stderr
+
+    kb.env["PATH"] = f"{kb.kb_go.parent}{os.pathsep}{os.environ['PATH']}"
+    kb("task", "add", "--title", "A card, so the folder is there")
+    none = kb("note", "--kind", "status", "--task", "t1a2b3c", "Parser fixed.")
+    # kb-go's answer as it gave it, as for `kb task comment`
+    assert (none.exit_code, none.stdout, none.stderr) == (
+        1,
+        "",
+        "kb task comment: t1a2b3c: no such card in this workspace\n",
+    )
 
 
 def test_a_card_from_a_loop_the_digester_opened(tmp_path: Path, kb_go: Path) -> None:
