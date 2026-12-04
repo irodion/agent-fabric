@@ -71,8 +71,9 @@ def _claude_roots(settings: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class Folders:
-    """The folders a write list should hold, each with what it is ("inbox" or "tasks", docs/design.md §4.12); the
-    ones kb leaves off, as they are at or under a symbolic link an agent could write through; and those links."""
+    """The folders a write list should hold, each with what it is ("inbox" or "tasks", docs/design.md §4.12), every
+    workspace's inbox among them; the tasks folders kb leaves off, as kb task won't follow the symbolic link in their
+    place or in the .fabric/ above them; and those links."""
 
     write: list[tuple[str, Path]]
     left: list[Path]
@@ -88,18 +89,15 @@ class Folders:
         return self.paths + self.left
 
     def flag(self, row: Row, roots: list[tuple[str, Path]], agent: str, key: str) -> list[Row]:
-        """The check's row, and a problem row of its own for the list's entries, as written, that let an agent write
-        through one of the links: the link itself, a folder in it, or one that holds it. kb leaves those to the user
-        to take out; the check's row stays as it is, so what --fix can add is still counted as such."""
-        through = [
-            raw
-            for raw, root in roots
-            if any(link.is_relative_to(root) or root.is_relative_to(link) for link in self.links)
-        ]
+        """The check's row, and a problem row of its own for the list's entries, as written, at or under one of the
+        links, which give an agent the folder the link leads to; kb leaves those to the user to take out. An entry
+        that holds a link, such as a workspace root, is the user's own grant, and isn't flagged. The check's row
+        stays as it is, so what --fix can add is still counted as such."""
+        through = [raw for raw, root in roots if any(root.is_relative_to(link) for link in self.links)]
         if not through:
             return [row]
         listed = ", ".join(through)
-        detail = f"{agent} can write {listed}, through a symbolic link kb won't let agents write through"
+        detail = f"{agent} can write {listed}, through a symbolic link kb task won't follow"
         return [row, Row("problem", "sandbox", row.path, detail, step=f"Remove {listed} from {key} in {row.path}")]
 
     def one_workspace(self) -> bool:
@@ -110,7 +108,11 @@ class Folders:
         kinds = list(dict.fromkeys(what for what, _ in self.write))
         if self.one_workspace():
             return " and ".join("the inbox" if what == "inbox" else what for what in kinds)
-        but = f", but {len(self.left)} under a symbolic link" if self.left else ""
+        but = (
+            f", but {len(self.left)} tasks folder{'s' * (len(self.left) > 1)} under a symbolic link"
+            if self.left
+            else ""
+        )
         return "every " + " and ".join("inbox" if what == "inbox" else "tasks folder" for what in kinds) + but
 
     def named(self, missing: list[Path], env: Mapping[str, str]) -> str:
@@ -231,7 +233,8 @@ def _codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -
         table = _codex_table(text)
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e), []
-    roots = [(root, Path(root)) for root in (table or {}).get("writable_roots", [])]  # strings: _codex_table checked
+    # strings, as _codex_table checked; `~` read as Claude Code's entries are, in case Codex reads it too
+    roots = [(root, expand(root, env)) for root in (table or {}).get("writable_roots", [])]
     return _codex_row(path, (text, table), folders, env, fix=fix), roots
 
 
