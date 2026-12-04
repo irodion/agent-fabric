@@ -86,19 +86,20 @@ class Folders:
         """Every folder kb gives agents, or would: a list of these alone is kb's to extend."""
         return self.paths + self.linked
 
-    def settled(self, roots: list[Path], missing: list[Path], agent: str, key: str, shown: str) -> Row | None:
-        """The row for a list that needs no folder added: a problem where it names a linked folder, which kb
-        leaves to the user to take out, else ok where nothing is missing; None where folders are to be added."""
-        if through := [folder for folder in self.linked if folder in roots]:
-            listed = ", ".join(str(folder) for folder in through)
-            return Row(
-                "problem",
-                "sandbox",
-                shown,
-                f"{agent} can write {listed}, a symbolic link kb task won't follow, and an agent could write through",
-                step=f"Remove {listed} from {key} in {shown}",
-            )
-        return None if missing else Row("ok", "sandbox", shown, f"{agent} can write {self.all()}")
+    def flag(self, row: Row, roots: list[Path], agent: str, key: str) -> Row:
+        """The check's row, a problem where the list names a linked folder, which kb leaves to the user to take
+        out: after kb added what was missing, which a link doesn't stop."""
+        through = [folder for folder in self.linked if folder in roots]
+        if not through:
+            return row
+        listed = ", ".join(str(folder) for folder in through)
+        detail = f"{agent} can write {listed}, a symbolic link kb task won't follow, and an agent could write through"
+        step = f"Remove {listed} from {key} in {row.path}"
+        if row.status != "ok":
+            detail = f"{row.detail}; and {detail}"
+        if row.step:
+            step = f"{row.step}; and {step}"
+        return Row("problem", "sandbox", row.path, detail, step=step)
 
     def one_workspace(self) -> bool:
         return sum(what == "inbox" for what, _ in self.write) <= 1
@@ -120,28 +121,34 @@ class Folders:
 
 def claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> Row:
     """Claude Code's `settings.json`; the JSON is rewritten whole."""
+    row, roots = _claude_code(path, folders, env, fix=fix)
+    return folders.flag(row, roots, "Claude Code", CLAUDE_KEY)
+
+
+def _claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> tuple[Row, list[Path]]:
+    """The check's row, and the folders the list names, as read."""
     home = Path(env["HOME"])
     shown = tilde(path, env)
     try:
         settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         roots = _claude_roots(settings)
     except (OSError, ValueError) as e:
-        return cant_read("sandbox", shown, e)
+        return cant_read("sandbox", shown, e), []
     # `~/` is the home folder, `/` absolute
     expanded = [expand(root, env) for root in roots]
     missing = [folder for folder in folders.paths if not any(folder.is_relative_to(root) for root in expanded)]
-    if settled := folders.settled(expanded, missing, "Claude Code", CLAUDE_KEY, shown):
-        return settled
+    if not missing:
+        return Row("ok", "sandbox", shown, f"Claude Code can write {folders.all()}"), expanded
     if not fix:
         verb = "is" if len(missing) == 1 else "are"
-        return Row("missing", "sandbox", shown, f"{folders.named(missing, env)} {verb} not in {CLAUDE_KEY}")
+        return Row("missing", "sandbox", shown, f"{folders.named(missing, env)} {verb} not in {CLAUDE_KEY}"), expanded
     entries = [f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder) for folder in missing]
     roots += entries
     try:
         replace_file(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
     except OSError as e:
-        return cant_write("sandbox", shown, e)
-    return Row("fixed", "sandbox", shown, f"added {', '.join(entries)} to {CLAUDE_KEY}")
+        return cant_write("sandbox", shown, e), expanded
+    return Row("fixed", "sandbox", shown, f"added {', '.join(entries)} to {CLAUDE_KEY}"), expanded
 
 
 def _codex_table(text: str) -> dict[str, Any] | None:
@@ -208,17 +215,32 @@ def codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) ->
     """Codex's config is TOML, which the standard library only reads: a fix adds lines, keeps every other byte,
     and writes only if the result reads back with the folders in it. An existing list is the user's to extend, but
     for the one line kb wrote itself."""
+    row, roots = _codex(path, folders, env, fix=fix)
+    return folders.flag(row, roots, "Codex", CODEX_KEY)
+
+
+def _codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> tuple[Row, list[Path]]:
+    """The check's row, and the folders the list names, as read."""
     shown = tilde(path, env)
     try:
         text = path.read_bytes().decode("utf-8") if path.exists() else ""  # bytes: keeps CRLF line endings
         table = _codex_table(text)
     except (OSError, ValueError) as e:
-        return cant_read("sandbox", shown, e)
+        return cant_read("sandbox", shown, e), []
     listed = (table or {}).get("writable_roots", [])
     roots = [Path(root) for root in listed if isinstance(root, str)] if isinstance(listed, list) else []
+    return _codex_row(path, (text, table), folders, env, fix=fix), roots
+
+
+def _codex_row(
+    path: Path, config: tuple[str, dict[str, Any] | None], folders: Folders, env: Mapping[str, str], *, fix: bool
+) -> Row:
+    """The check's row for the config as read: its text and its [sandbox_workspace_write] table."""
+    text, table = config
+    shown = tilde(path, env)
     missing = _codex_missing(table, folders.paths)
-    if settled := folders.settled(roots, missing, "Codex", CODEX_KEY, shown):
-        return settled
+    if not missing:
+        return Row("ok", "sandbox", shown, f"Codex can write {folders.all()}")
     named = folders.named(missing, env)
     new = _codex_edit(text, table, missing, folders.ours)  # first, so that without `fix` it says what `fix` would do
     if new is None:
