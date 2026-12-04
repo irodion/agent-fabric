@@ -2,6 +2,7 @@
 
 The loops are recorded through the store fabricd's digester uses, `loops.Loops.observe`, on the kb fixture's home."""
 
+import json
 import re
 from typing import Any
 
@@ -232,3 +233,40 @@ def test_a_dismissed_markers_loop_reopens_when_another_session_raises_it_again(k
     record(kb, SKIP, session_id="s2")
 
     assert listed(kb("loops").stdout)[0].startswith("L1  open")
+
+
+def test_kb_loop_show_prints_a_loop_of_the_workspace_as_json(kb: Kb) -> None:
+    """What kb-go asks for a card made from a loop (§4.12), as state.db has one reader until fabricd's port (§6)."""
+    record(kb, SKIP)
+
+    for given in ("L1", "1", "L01"):  # as kb loops prints it, and kb loop close takes it
+        result = kb("loop", "show", given)
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert json.loads(result.stdout) == {
+            "id": 1,
+            "project": HERE,
+            "rule": "test-disabled",
+            "subject": "tests/test_x.py::test_retry",
+            "status": "open",
+        }
+
+
+def test_kb_loop_show_says_so_of_no_such_loop_another_workspaces_and_before_fabricd_ran(kb: Kb) -> None:
+    assert (kb("loop", "show", "L1").exit_code, "no loop L1" in kb("loop", "show", "L1").stderr) == (2, True)
+    record(kb, SKIP, workspace="/work/other")
+    for given in ("L1", "L9", "x", "L²"):
+        result = kb("loop", "show", given)
+        assert (result.exit_code, result.stdout, f"no loop {given}" in result.stderr) == (2, "", True)
+
+
+def test_kb_loop_show_reads_the_database_from_a_folder_it_cant_write_while_fabricd_is_stopped(kb: Kb) -> None:
+    record(kb, SKIP)
+    folder = state_db({"HOME": str(kb.home)}).parent
+    folder.chmod(0o555)  # as from an agent's sandbox
+    try:
+        result = kb("loop", "show", "L1")
+    finally:
+        folder.chmod(0o755)
+
+    assert (result.exit_code, json.loads(result.stdout)["status"]) == (0, "open")
+    assert sorted(p.name for p in folder.iterdir()) == ["state.db"]

@@ -2,11 +2,9 @@ package kbmcp
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -16,7 +14,6 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/notes"
 	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/tasks"
-	_ "modernc.org/sqlite" // registers the "sqlite" driver, for state.db's loops
 )
 
 // The headers task cards are read under: agents write them (docs/design.md §4.12, §7).
@@ -49,66 +46,36 @@ func (ctx Context) Store(call context.Context) (tasks.Store, error) {
 
 // Loop is an open loop a card is made from (docs/design.md §4.12): what the card takes from it.
 type Loop struct {
-	ID                     int
-	Project, Rule, Subject string
+	ID                             int
+	Project, Rule, Subject, Status string
 }
 
-// FromLoop is the current folder's workspace's task cards, and its open loop with this id, read from fabricd's
-// state.db without writing to it. Another workspace's loop, a closed or dismissed one, or none is a Refusal.
-func (ctx Context) FromLoop(call context.Context, id int) (tasks.Store, Loop, error) {
-	found, err := ctx.workspace(call, "")
+// FromLoop is the current folder's workspace's task cards, and its open loop with this id as `kb loops` prints it,
+// which `kb loop show` gives, as state.db's loops have one reader until fabricd's port (§6). Another workspace's
+// loop, a closed or dismissed one, or none is a Refusal.
+func (ctx Context) FromLoop(call context.Context, id string) (tasks.Store, Loop, error) {
+	store, err := ctx.Store(call)
 	if err != nil {
 		return tasks.Store{}, Loop{}, err
 	}
-	store, err := ctx.store(found)
+	out, err := ctx.run(call, []string{"loop", "show", id})
+	if err != nil && strings.Contains(err.Error(), "invalid choice") { // argparse's words: a kb without loop show
+		return tasks.Store{}, Loop{}, fmt.Errorf("%s has no loop show, as a kb older than this kb-go: run "+
+			"scripts/install.sh again: %w", ctx.KB, err)
+	}
 	if err != nil {
-		return tasks.Store{}, Loop{}, err
+		return tasks.Store{}, Loop{}, err // kb's own words, such as no such loop in this workspace
 	}
-	if found.Key == nil {
-		return tasks.Store{}, Loop{}, fmt.Errorf("%s paths names no workspace, as a kb older than this kb-go: run "+
-			"scripts/install.sh again", ctx.KB)
+	var loop Loop
+	if err := json.Unmarshal([]byte(out), &loop); err != nil || loop.ID < 1 || loop.Rule == "" {
+		return tasks.Store{}, Loop{}, fmt.Errorf("%s loop show gave %q; if that kb is older than this kb-go, run "+
+			"scripts/install.sh again", ctx.KB, out)
 	}
-	file, err := paths.StateDB(ctx.Env)
-	if err != nil {
-		return tasks.Store{}, Loop{}, err
-	}
-	none := &Refusal{fmt.Sprintf("no loop L%d in this workspace: kb loops --all lists the current folder's "+
-		"project's, and --project another's", id)}
-	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
-		return tasks.Store{}, Loop{}, none // fabricd hasn't run: no loop yet
-	}
-	loop, status := Loop{ID: id}, ""
-	err = readLoop(call, file, id, *found.Key, &loop, &status)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		// fabricd may have opened or closed it between the -wal check and the open: once more, checked again
-		err = readLoop(call, file, id, *found.Key, &loop, &status)
-	}
-	switch {
-	case errors.Is(err, sql.ErrNoRows) || err != nil && strings.Contains(err.Error(), "no such table"):
-		return tasks.Store{}, Loop{}, none
-	case err != nil:
-		return tasks.Store{}, Loop{}, fmt.Errorf("can't read the loops in %s: %w", file, err)
-	case status != "open":
-		return tasks.Store{}, Loop{}, &Refusal{fmt.Sprintf("loop L%d is %s: a card is made from an open loop", id, status)}
+	if loop.Status != "open" {
+		return tasks.Store{}, Loop{}, &Refusal{fmt.Sprintf("loop L%d is %s: a card is made from an open loop",
+			loop.ID, loop.Status)}
 	}
 	return store, loop, nil
-}
-
-// readLoop reads a loop's row from state.db as loops.open_state reads it: with no -wal beside it, no writer has it
-// open, and a read-only open would have to make the -shm file that a sandbox, which can't write the folder, refuses;
-// so it's read as immutable.
-func readLoop(call context.Context, file string, id int, key string, loop *Loop, status *string) error {
-	mode := "mode=ro"
-	if _, err := os.Stat(file + "-wal"); errors.Is(err, fs.ErrNotExist) {
-		mode = "immutable=1"
-	}
-	db, err := sql.Open("sqlite", paths.SQLiteFile(file)+"?"+mode+"&_pragma=busy_timeout(5000)")
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	return db.QueryRowContext(call, `SELECT project, rule, subject, status FROM loops WHERE id = ? AND workspace = ?`,
-		id, key).Scan(&loop.Project, &loop.Rule, &loop.Subject, status)
 }
 
 func (ctx Context) store(found workspace) (tasks.Store, error) {

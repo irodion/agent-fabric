@@ -203,15 +203,12 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 	if !utf8.ValidString(description) {
 		return "", usagef("the description isn't UTF-8")
 	}
-	store, card, err := newCard(call, ctx, fromLoop, folder, machine)
+	store, card, err := newCard(call, ctx, title, fromLoop, folder, machine)
 	if err != nil {
 		return "", err
 	}
-	if card.Loop == nil {
-		card.Title = strings.TrimSpace(title)
-	}
 	for _, ref := range refs {
-		if card.Loop == nil || ref != "loop:"+*card.Loop { // the loop's own ref, given again, once is enough
+		if !slices.Contains(card.Refs, ref) { // such as the loop's own, given again: once is enough
 			card.Refs = append(card.Refs, ref)
 		}
 	}
@@ -238,17 +235,11 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 
 // newCard is a card's store and what kb task add takes from where it's made: the open loop given, its title, its
 // project, the loop and a ref to it; else the folder's project, or the machine's.
-func newCard(call context.Context, ctx kbmcp.Context, fromLoop, folder string, machine bool) (
+func newCard(call context.Context, ctx kbmcp.Context, title, fromLoop, folder string, machine bool) (
 	tasks.Store, tasks.Card, error,
 ) {
 	if fromLoop != "" {
-		digits := strings.TrimPrefix(fromLoop, "L") // as kb loops prints it, and kb loop close takes it
-		id, err := strconv.Atoi(digits)
-		if err != nil || id < 1 || strings.Trim(digits, "0123456789") != "" { // ASCII digits, as kb loop close takes
-			return tasks.Store{}, tasks.Card{}, usagef("--from-loop %s: a loop's id, as kb loops shows it, such as L3",
-				fromLoop)
-		}
-		store, loop, err := ctx.FromLoop(call, id)
+		store, loop, err := ctx.FromLoop(call, fromLoop) // kb reads the id as kb loop close does
 		if err != nil {
 			return tasks.Store{}, tasks.Card{}, err
 		}
@@ -265,7 +256,7 @@ func newCard(call context.Context, ctx kbmcp.Context, fromLoop, folder string, m
 	if machine {
 		project = notes.Machine
 	}
-	return store, tasks.Card{Project: project}, err
+	return store, tasks.Card{Title: strings.TrimSpace(title), Project: project}, err
 }
 
 // taskComment is `kb task comment`: text at the card's end, signed as a note is and as long as one at most.
