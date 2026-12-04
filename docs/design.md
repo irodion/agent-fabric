@@ -1663,7 +1663,8 @@ Reproduced with --count 50.
   at the same moment. The new file and the lock are dotfiles, so neither counts as an attachment (below). `kb`
   writes nothing else in a card. A person may edit one by hand, and kb reads whatever is there, but a hand edit takes
   no lock: a move or comment at the same moment can lose the edit, or the edit can lose it. That's accepted, since a
-  card is edited by hand rarely and the loss is visible. A move is one line in a diff. The writer lives in kb-go, so
+  card is edited by hand rarely and the loss is visible. A move is one line in a diff, but for a hand edit saved
+  with CRLF line endings, which the first write after it turns to kb's LF throughout. The writer lives in kb-go, so
   the panel and the CLI share one: `kb task`, and `kb note --task` below, hand their writes to it as the commands in
   §6 do.
 - **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [--agent A] [-]` (the

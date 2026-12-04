@@ -60,7 +60,8 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "kb task %s: %v\n%s\n", args[0], usage.error, taskUsage)
 		return 2
 	case errors.As(err, &refusal):
-		fmt.Fprintf(stderr, "kb task %s: %s\n", args[0], strings.TrimSpace(strings.TrimPrefix(refusal.Message, "kb: ")))
+		// err, not refusal alone: it may carry kb-go's hint about an older kb
+		fmt.Fprintf(stderr, "kb task %s: %s\n", args[0], strings.TrimSpace(strings.TrimPrefix(err.Error(), "kb: ")))
 		return 2
 	case errors.As(err, &bad):
 		fmt.Fprintf(stderr, "kb task %s: %v\n", args[0], err)
@@ -72,6 +73,9 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 }
 
 func usagef(format string, args ...any) error { return usageError{fmt.Errorf(format, args...)} }
+
+// badID is a word in a card id's place that can't be one: the command line's fault, found before kb is asked.
+func badID(word string) error { return usagef("%q is no card id: t and 6 hex digits", word) }
 
 // errHelp is a -h or --help among a command's options.
 var errHelp = errors.New("help")
@@ -104,6 +108,9 @@ func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string
 		var err error
 		if rest, err = commandOptions(rest, nil, nil, nil); err != nil {
 			return "", err
+		}
+		if len(rest) > 0 && !tasks.ValidID(rest[0]) {
+			return "", badID(rest[0])
 		}
 	}
 	switch command {
@@ -238,6 +245,9 @@ func taskComment(call context.Context, args []string, ctx kbmcp.Context) error {
 	}
 	if len(words) != 2 {
 		return usagef(`takes a card's id and the text, or - to read it from stdin`)
+	}
+	if !tasks.ValidID(words[0]) {
+		return badID(words[0])
 	}
 	text := words[1]
 	if text == "-" {

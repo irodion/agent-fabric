@@ -319,3 +319,39 @@ func TestHelpAfterAPositionalCommandsWordsPrintsTheUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestAWordThatCantBeACardsIdIsAUsageError(t *testing.T) {
+	ctx, _ := taskKB(t)
+	for _, args := range [][]string{{"move", "T123", "doing"}, {"show", "xyz"}, {"attach", "t12", "f.txt"}, {"comment", "x", "hi"}} {
+		if got := task(ctx, "", args...); got.code != 2 || !strings.Contains(got.stderr, "no card id") {
+			t.Errorf("%v: %+v", args, got)
+		}
+	}
+}
+
+func TestAListLineCarriesNoControlCharacterFromACard(t *testing.T) {
+	ctx, cards := taskKB(t)
+	id := addCard(t, ctx, "--title", "A card")
+	file := filepath.Join(cards, id, "card.md")
+	text, err := os.ReadFile(file)
+	must(t, err)
+	must(t, os.WriteFile(file, []byte(strings.Replace(string(text), `"A card"`, `"x\u001b[2J\u0085y"`, 1)), 0o644))
+	got := task(ctx, "", "list", "--all-projects")
+	if strings.ContainsAny(got.stdout, "\x1b\u0085") || !strings.Contains(got.stdout, "x [2J y") {
+		t.Fatalf("list: %q", got.stdout)
+	}
+}
+
+func TestAnOlderKbWithoutSignIsNamed(t *testing.T) {
+	ctx, _ := taskKB(t)
+	old := `#!/bin/sh
+if [ "$1" = sign ]; then echo "usage: kb [-h]" >&2; echo "kb: error: argument command: invalid choice: 'sign'" >&2; exit 2; fi
+exec ` + ctx.KB + ` "$@"
+`
+	wrapper := filepath.Join(filepath.Dir(ctx.KB), "kb-old")
+	must(t, os.WriteFile(wrapper, []byte(old), 0o755))
+	ctx.KB = wrapper
+	if got := task(ctx, "", "add", "--title", "T"); got.code != 2 || !strings.Contains(got.stderr, "scripts/install.sh") {
+		t.Fatalf("add: %+v", got)
+	}
+}
