@@ -479,3 +479,47 @@ def test_a_link_in_place_of_a_roots_fabric_folder_is_a_problem_for_tasks(kb: Kb,
     ) in rows(doctor(kb, "--fix"), "tasks")
     allow = json.loads((kb.home / ".claude" / "settings.json").read_text())["sandbox"]["filesystem"]["allowWrite"]
     assert "~/work/acme/.fabric/tasks" not in allow
+
+
+def test_a_linked_tasks_folder_keeps_the_write_lists_messages_and_kbs_own_codex_line(kb: Kb, tmp_path: Path) -> None:
+    """The default workspace's inbox and tasks, with a root whose .fabric/ is a link: the root's inbox is named as
+    an inbox, and kb's own writable_roots line, written before the link, is still kb's to extend."""
+    root = a_root(kb, "work", "acme")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "inbox").mkdir(parents=True)
+    shutil.rmtree(root / ".fabric", ignore_errors=True)
+    (root / ".fabric").symlink_to(elsewhere)
+    data = kb.home / ".local" / "share" / "agent-fabric"
+    path = codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{data / "inbox"}"]\n')
+
+    report = doctor(kb, "--fix")
+
+    roots = tomllib.loads(path.read_text())["sandbox_workspace_write"]["writable_roots"]
+    assert (rows(report, "sandbox")[-1][0], roots) == (
+        "fixed",
+        [str(data / "inbox"), str(data / "tasks"), str(root / ".fabric" / "inbox")],
+    )
+
+
+def test_a_write_list_that_names_a_linked_tasks_folder_is_a_problem(kb: Kb, tmp_path: Path) -> None:
+    root = a_root(kb, "work", "acme")
+    data = kb.home / ".local" / "share" / "agent-fabric"
+    tasks = root / ".fabric" / "tasks"
+    codex_config(
+        kb,
+        f'[sandbox_workspace_write]\nwritable_roots = ["{data / "inbox"}", "{data / "tasks"}", '
+        f'"{root / ".fabric" / "inbox"}", "{tasks}"]\n',
+    )
+    (tmp_path / "elsewhere").mkdir()
+    shutil.rmtree(tasks, ignore_errors=True)
+    tasks.parent.mkdir(parents=True, exist_ok=True)
+    tasks.symlink_to(tmp_path / "elsewhere")
+
+    report = doctor(kb)
+
+    assert rows(report, "sandbox")[-1] == (
+        "problem",
+        "~/.codex/config.toml",
+        f"Codex can write {tasks}, a symbolic link kb task won't follow, and an agent could write through",
+    )
+    assert f"Remove {tasks} from sandbox_workspace_write.writable_roots in ~/.codex/config.toml" in all_steps(report)

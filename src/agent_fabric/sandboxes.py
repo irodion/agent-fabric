@@ -10,6 +10,7 @@ import re
 import shutil
 import tomllib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -68,23 +69,56 @@ def _claude_roots(settings: Any) -> list[str]:
     return _paths(node.setdefault("allowWrite", []), CLAUDE_KEY)
 
 
-# Each workspace's folders that agents write, in pairs: its inbox, then its task cards (docs/design.md §4.12).
-PER_WORKSPACE = 2
+@dataclass(frozen=True)
+class Folders:
+    """The folders a write list should hold, each with what it is ("inbox" or "tasks", docs/design.md §4.12), and
+    the tasks folders it must not, linked ones, where an agent could write through the link."""
+
+    write: list[tuple[str, Path]]
+    linked: list[Path]
+
+    @property
+    def paths(self) -> list[Path]:
+        return [path for _, path in self.write]
+
+    @property
+    def ours(self) -> list[Path]:
+        """Every folder kb gives agents, or would: a list of these alone is kb's to extend."""
+        return self.paths + self.linked
+
+    def settled(self, roots: list[Path], missing: list[Path], agent: str, key: str, shown: str) -> Row | None:
+        """The row for a list that needs no folder added: a problem where it names a linked folder, which kb
+        leaves to the user to take out, else ok where nothing is missing; None where folders are to be added."""
+        if through := [folder for folder in self.linked if folder in roots]:
+            listed = ", ".join(str(folder) for folder in through)
+            return Row(
+                "problem",
+                "sandbox",
+                shown,
+                f"{agent} can write {listed}, a symbolic link kb task won't follow, and an agent could write through",
+                step=f"Remove {listed} from {key} in {shown}",
+            )
+        return None if missing else Row("ok", "sandbox", shown, f"{agent} can write {self.all()}")
+
+    def one_workspace(self) -> bool:
+        return sum(what == "inbox" for what, _ in self.write) <= 1
+
+    def all(self) -> str:
+        """Every folder the list should hold, for a message."""
+        kinds = list(dict.fromkeys(what for what, _ in self.write))
+        if self.one_workspace():
+            return " and ".join("the inbox" if what == "inbox" else what for what in kinds)
+        return "every " + " and ".join("inbox" if what == "inbox" else "tasks folder" for what in kinds)
+
+    def named(self, missing: list[Path], env: Mapping[str, str]) -> str:
+        """The folders a list lacks, for a message: by what they are where there's one workspace."""
+        if self.one_workspace():
+            what = dict((path, kind) for kind, path in self.write)
+            return " and ".join("the inbox" if what[path] == "inbox" else what[path] for path in missing)
+        return ", ".join(tilde(folder, env) for folder in missing)
 
 
-def _all(folders: list[Path]) -> str:
-    """Every folder a write list should hold, for a message."""
-    return "the inbox and tasks" if len(folders) <= PER_WORKSPACE else "every inbox and tasks folder"
-
-
-def _named(missing: list[Path], folders: list[Path], env: Mapping[str, str]) -> str:
-    """The folders a write list lacks, for a message: by what they are where there's one workspace."""
-    if len(folders) <= PER_WORKSPACE:
-        return " and ".join("the inbox" if folder == folders[0] else "tasks" for folder in missing)
-    return ", ".join(tilde(folder, env) for folder in missing)
-
-
-def claude_code(path: Path, folders: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
+def claude_code(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> Row:
     """Claude Code's `settings.json`; the JSON is rewritten whole."""
     home = Path(env["HOME"])
     shown = tilde(path, env)
@@ -94,12 +128,13 @@ def claude_code(path: Path, folders: list[Path], env: Mapping[str, str], *, fix:
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e)
     # `~/` is the home folder, `/` absolute
-    missing = [folder for folder in folders if not any(folder.is_relative_to(expand(root, env)) for root in roots)]
-    if not missing:
-        return Row("ok", "sandbox", shown, f"Claude Code can write {_all(folders)}")
+    expanded = [expand(root, env) for root in roots]
+    missing = [folder for folder in folders.paths if not any(folder.is_relative_to(root) for root in expanded)]
+    if settled := folders.settled(expanded, missing, "Claude Code", CLAUDE_KEY, shown):
+        return settled
     if not fix:
         verb = "is" if len(missing) == 1 else "are"
-        return Row("missing", "sandbox", shown, f"{_named(missing, folders, env)} {verb} not in {CLAUDE_KEY}")
+        return Row("missing", "sandbox", shown, f"{folders.named(missing, env)} {verb} not in {CLAUDE_KEY}")
     entries = [f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder) for folder in missing]
     roots += entries
     try:
@@ -169,7 +204,7 @@ def _codex_extend(text: str, table: dict[str, Any], listed: str, ours: list[Path
     return new if after == before else None
 
 
-def codex(path: Path, folders: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
+def codex(path: Path, folders: Folders, env: Mapping[str, str], *, fix: bool) -> Row:
     """Codex's config is TOML, which the standard library only reads: a fix adds lines, keeps every other byte,
     and writes only if the result reads back with the folders in it. An existing list is the user's to extend, but
     for the one line kb wrote itself."""
@@ -179,11 +214,13 @@ def codex(path: Path, folders: list[Path], env: Mapping[str, str], *, fix: bool)
         table = _codex_table(text)
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e)
-    missing = _codex_missing(table, folders)
-    if not missing:
-        return Row("ok", "sandbox", shown, f"Codex can write {_all(folders)}")
-    named = _named(missing, folders, env)
-    new = _codex_edit(text, table, missing, folders)  # first, so that without `fix` it says what `fix` would do
+    listed = (table or {}).get("writable_roots", [])
+    roots = [Path(root) for root in listed if isinstance(root, str)] if isinstance(listed, list) else []
+    missing = _codex_missing(table, folders.paths)
+    if settled := folders.settled(roots, missing, "Codex", CODEX_KEY, shown):
+        return settled
+    named = folders.named(missing, env)
+    new = _codex_edit(text, table, missing, folders.ours)  # first, so that without `fix` it says what `fix` would do
     if new is None:
         return Row(
             "problem",

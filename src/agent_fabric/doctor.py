@@ -17,7 +17,7 @@ from agent_fabric.lint import findings, summary
 from agent_fabric.manifests import Manifest, unmerged
 from agent_fabric.paths import config_file, expand, tilde, uv_bin_dir, uv_tool_dir
 from agent_fabric.report import Row, render
-from agent_fabric.sandboxes import cant_read, claude_code, codex
+from agent_fabric.sandboxes import Folders, cant_read, claude_code, codex
 from agent_fabric.wikirepo import WIKI_ERRORS, Git, GitError, linked
 from agent_fabric.workspaces import Workspace, workspaces_in
 
@@ -377,13 +377,19 @@ def doctor(
         (found.has_claude, claude_code, found.claude / "settings.json"),
         (found.has_codex, codex, found.codex / "config.toml"),
     )
+    write: list[tuple[str, Path]] = []
+    linked: list[Path] = []
+    for workspace in workspaces:
+        tasks = workspace.tasks(env)
+        write.append(("inbox", workspace.inbox(env)))
+        if _linked(tasks):
+            linked.append(tasks)
+        else:
+            write.append(("tasks", tasks))
+    folders = Folders(write, linked)
     broken = set()
     for installed, check, settings in sandboxes:
         if installed:
-            folders = []
-            for workspace in workspaces:
-                tasks = workspace.tasks(env)
-                folders += [workspace.inbox(env), *([] if _linked(tasks) else [tasks])]
             rows.append(row := check(settings, folders, env, fix=fix))
             if row.status == "problem":
                 broken.add(settings)
