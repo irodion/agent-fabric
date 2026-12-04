@@ -1754,9 +1754,11 @@ Reproduced with --count 50.
   success, and kb-go's refusal, such as for a card the workspace hasn't, with its exit code. Refused, with exit 2
   and before kb-go runs: another kind, `--resolve`, `--ref` (a comment has no refs, so the evidence goes in the
   text), `--machine` and `--project` (the card is the current folder's workspace's, found by its id), an id that
-  isn't one, text past a note's 500 characters, and text that isn't UTF-8. A blank `--agent` is none, as for a note.
-  The comment's time is kb-go's clock: a test's fixed clock doesn't reach it. The skill sends a task's progress to its card when the work has one, else to the repo's
-  task list as before; it doesn't tell agents to make cards.
+  isn't one, text past a note's 500 characters, and text that isn't UTF-8, on stdin too. A blank `--agent` is none,
+  as for a note; one kb-go's comment heading can't take (a `·` or a control character) is refused by kb-go, with
+  exit 1. The comment's time is kb-go's clock: a test's fixed clock doesn't reach it. The skill sends a task's
+  progress to its card when the work has one, else to the repo's task list as before; it doesn't tell agents to make
+  cards.
 
 ## 5. Processes, ports, locations
 
