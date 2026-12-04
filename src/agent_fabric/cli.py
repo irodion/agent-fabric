@@ -424,8 +424,11 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
         flag = "--machine" if args.machine else "--project"
         raise UsageError(f"drop {flag}: the card is the current folder's workspace's, found by its id")
     if not re.fullmatch(r"t[0-9a-f]{6}", args.task):  # kb-go's tasks.ValidID, so kb note's words name the fault
-        raise UsageError(f"--task {args.task} is no card id: t and 6 hex digits")
-    text = (ctx.stdin.read() if args.text == "-" else args.text).strip()
+        raise UsageError(f"--task {args.task!r} is no card id: t and 6 hex digits")
+    try:
+        text = (ctx.stdin.read() if args.text == "-" else args.text).strip()
+    except UnicodeDecodeError:  # stdin's bytes, as main reads them
+        raise UsageError("the note isn't UTF-8") from None
     if not text:
         raise UsageError("the note is empty; give the text as an argument, or - to read it from stdin")
     if len(text) > MAX_TEXT:
@@ -444,7 +447,8 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
             env=dict(ctx.env),
             cwd=ctx.cwd,
             capture_output=True,
-            text=True,
+            encoding="utf-8",  # as checked above, whatever the locale's; kb-go's answer passed on even if it isn't
+            errors="replace",
             check=False,
         )
     except OSError as error:

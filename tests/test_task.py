@@ -1,6 +1,7 @@
 """Task cards (docs/design.md §4.12), on the Python side: what kb-go asks the Python `kb` for, the signature a card or
 comment carries (`kb sign`), and the name a board's comment keeps for itself."""
 
+import io
 import json
 import os
 import subprocess
@@ -12,6 +13,9 @@ from conftest import Kb
 from test_digester import PROJECT, SKIPPED_TEST, Lab, a_repo, an_env
 from test_digester import loops as listed_loops
 from test_tracker import SECOND, T0, turn
+
+from agent_fabric.cli import run_in
+from agent_fabric.context import Context
 
 CLAUDE = {"AI_AGENT": "claude-code_2-1-316_agent", "CLAUDE_CODE_SESSION_ID": "5b1e2c3d-0000-4000-8000-000000000001"}
 
@@ -106,12 +110,21 @@ def test_a_note_on_a_task_is_refused_unless_a_status_for_the_current_workspace(k
     for task, text, why in (
         ("t1a2b3c", "x" * 501, "keep it to 500 characters"),
         ("t1a2b3c", "bad\udcff", "isn't UTF-8"),  # a byte that isn't, as Python reads it from argv
-        ("42", "Parser fixed.", "42 is no card id"),
-        ("-h", "Parser fixed.", "-h is no card id"),
+        ("42", "Parser fixed.", "'42' is no card id"),
+        ("-h", "Parser fixed.", "'-h' is no card id"),
+        ("t1\n\x1b[2J", "Parser fixed.", r"'t1\n\x1b[2J' is no card id"),  # quoted, not sent to the terminal
     ):
         result = kb("note", "--kind", "status", f"--task={task}", text)
         assert (result.exit_code, why in result.stderr, "kb task" in result.stderr) == (2, True, False), result
     assert not (kb.home / ".local" / "share" / "agent-fabric").exists()
+
+
+def test_a_status_note_on_stdin_that_isnt_utf8_is_refused(kb: Kb) -> None:
+    """As main gives kb its stdin: a text stream over bytes, which a byte that isn't UTF-8 fails to decode."""
+    stdin = io.TextIOWrapper(io.BytesIO(b"bad\xff"), encoding="utf-8")
+    ctx = Context(env={"HOME": str(kb.home), **CLAUDE}, cwd=kb.cwd, stdin=stdin, now=kb.now)
+    result = run_in(["note", "--kind", "status", "--task", "t1a2b3c", "-"], ctx)
+    assert (result.exit_code, result.stdout, "isn't UTF-8" in result.stderr) == (2, "", True), result
 
 
 def test_a_status_note_on_no_such_card_says_so_and_a_missing_kb_go_how_to_mend_it(
