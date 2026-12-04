@@ -1749,12 +1749,13 @@ Reproduced with --count 50.
   `--project` and `--machine` are refused beside it. A ref the card already holds, such as the loop's own, isn't
   written again, on any card. A loop may have more than one card: nothing marks it yet, which the panel's mark will.
 - **Built** (2026-12-04): `kb note --kind status --task <id> ["text" | -]`. The Python `kb note` refuses what a
-  comment can't carry, then runs kb-go's `kb task comment <id> [--agent A] -` with the text on stdin, so cards keep
-  one writer, which signs it through `kb sign` as any comment. kb-go's answer is passed on as it is: nothing on
+  comment can't carry, then runs kb-go's `kb task comment [--agent=A] -- <id> -` with the text on stdin, so cards
+  keep one writer, which signs it through `kb sign` as any comment. kb-go's answer is passed on as it is: nothing on
   success, and kb-go's refusal, such as for a card the workspace hasn't, with its exit code. Refused, with exit 2
   and before kb-go runs: another kind, `--resolve`, `--ref` (a comment has no refs, so the evidence goes in the
-  text), `--machine` and `--project` (the card is the current folder's workspace's, found by its id), and text past
-  a note's 500 characters. The skill sends a task's progress to its card when the work has one, else to the repo's
+  text), `--machine` and `--project` (the card is the current folder's workspace's, found by its id), an id that
+  isn't one, text past a note's 500 characters, and text that isn't UTF-8. A blank `--agent` is none, as for a note.
+  The comment's time is kb-go's clock: a test's fixed clock doesn't reach it. The skill sends a task's progress to its card when the work has one, else to the repo's
   task list as before; it doesn't tell agents to make cards.
 
 ## 5. Processes, ports, locations
