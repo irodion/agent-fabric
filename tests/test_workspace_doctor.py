@@ -55,29 +55,42 @@ def test_a_root_that_isnt_there_is_named_and_nothing_is_made_in_it(kb: Kb) -> No
     assert not root.exists()
 
 
-def test_fix_puts_every_inbox_on_the_sandboxes_write_lists(kb: Kb) -> None:
+def test_fix_puts_every_inbox_and_tasks_folder_on_the_sandboxes_write_lists(kb: Kb) -> None:
     root = a_root(kb, "work", "acme")
     uses_claude_code(kb)
     codex = codex_config(kb, "[tui]\nx = 1\n")
     claude = kb.home / ".claude" / "settings.json"
 
-    doctor(kb, "--fix")
+    report = doctor(kb, "--fix")
 
     allow = json.loads(claude.read_text())["sandbox"]["filesystem"]["allowWrite"]
     roots = tomllib.loads(codex.read_text())["sandbox_workspace_write"]["writable_roots"]
-    assert allow == ["~/.local/share/agent-fabric/inbox", "~/work/acme/.fabric/inbox"]
-    assert roots == [str(kb.home / ".local" / "share" / "agent-fabric" / "inbox"), str(root / ".fabric" / "inbox")]
+    data = kb.home / ".local" / "share" / "agent-fabric"
+    assert allow == [
+        "~/.local/share/agent-fabric/inbox",
+        "~/.local/share/agent-fabric/tasks",
+        "~/work/acme/.fabric/inbox",
+        "~/work/acme/.fabric/tasks",
+    ]
+    assert roots == [
+        str(data / "inbox"),
+        str(data / "tasks"),
+        str(root / ".fabric" / "inbox"),
+        str(root / ".fabric" / "tasks"),
+    ]
+    assert ("fixed", "~/work/acme/.fabric/tasks", "created") in rows(report, "tasks")
+    assert rows(doctor(kb), "sandbox")[0][2] == "Claude Code can write every inbox and tasks folder"
 
 
 def test_an_inbox_missing_from_codexs_own_list_is_named_for_the_user_to_add(kb: Kb) -> None:
     root = a_root(kb, "work", "acme")
-    default = kb.home / ".local" / "share" / "agent-fabric" / "inbox"
-    codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{default}"]\n')
+    default = kb.home / ".local" / "share" / "agent-fabric"
+    codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{default / "inbox"}", "{default / "tasks"}"]\n')
 
     steps = all_steps(doctor(kb, "--fix"))
 
-    inbox = root / ".fabric" / "inbox"
-    assert f"Add {inbox} to sandbox_workspace_write.writable_roots in ~/.codex/config.toml" in steps
+    inbox, tasks = root / ".fabric" / "inbox", root / ".fabric" / "tasks"
+    assert f"Add {inbox}, {tasks} to sandbox_workspace_write.writable_roots in ~/.codex/config.toml" in steps
 
 
 def test_a_root_that_allows_a_project_needs_ingests_tools(kb: Kb, tmp_path: Path) -> None:
