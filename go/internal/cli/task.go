@@ -244,7 +244,7 @@ func newCard(call context.Context, ctx kbmcp.Context, fromLoop, folder string, m
 	if fromLoop != "" {
 		digits := strings.TrimPrefix(fromLoop, "L") // as kb loops prints it, and kb loop close takes it
 		id, err := strconv.Atoi(digits)
-		if err != nil || id < 1 || strconv.Itoa(id) != digits {
+		if err != nil || id < 1 || strings.Trim(digits, "0123456789") != "" { // ASCII digits, as kb loop close takes
 			return tasks.Store{}, tasks.Card{}, usagef("--from-loop %s: a loop's id, as kb loops shows it, such as L3",
 				fromLoop)
 		}

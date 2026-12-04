@@ -72,24 +72,17 @@ func (ctx Context) FromLoop(call context.Context, id int) (tasks.Store, Loop, er
 	if err != nil {
 		return tasks.Store{}, Loop{}, err
 	}
-	none := &Refusal{fmt.Sprintf("no loop L%d in this workspace: kb loops --all lists them", id)}
+	none := &Refusal{fmt.Sprintf("no loop L%d in this workspace: kb loops --all lists the current folder's "+
+		"project's, and --project another's", id)}
 	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
 		return tasks.Store{}, Loop{}, none // fabricd hasn't run: no loop yet
 	}
-	// As loops.open_state reads it: with no -wal beside it, no writer has it open, and a read-only open would have to
-	// make the -shm file that a sandbox, which can't write the folder, refuses; so it's read as immutable.
-	mode := "mode=ro"
-	if _, err := os.Stat(file + "-wal"); errors.Is(err, fs.ErrNotExist) {
-		mode = "immutable=1"
-	}
-	db, err := sql.Open("sqlite", paths.SQLiteFile(file)+"?"+mode+"&_pragma=busy_timeout(5000)")
-	if err != nil {
-		return tasks.Store{}, Loop{}, err
-	}
-	defer db.Close()
 	loop, status := Loop{ID: id}, ""
-	err = db.QueryRowContext(call, `SELECT project, rule, subject, status FROM loops WHERE id = ? AND workspace = ?`,
-		id, *found.Key).Scan(&loop.Project, &loop.Rule, &loop.Subject, &status)
+	err = readLoop(call, file, id, *found.Key, &loop, &status)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// fabricd may have opened or closed it between the -wal check and the open: once more, checked again
+		err = readLoop(call, file, id, *found.Key, &loop, &status)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows) || err != nil && strings.Contains(err.Error(), "no such table"):
 		return tasks.Store{}, Loop{}, none
@@ -99,6 +92,23 @@ func (ctx Context) FromLoop(call context.Context, id int) (tasks.Store, Loop, er
 		return tasks.Store{}, Loop{}, &Refusal{fmt.Sprintf("loop L%d is %s: a card is made from an open loop", id, status)}
 	}
 	return store, loop, nil
+}
+
+// readLoop reads a loop's row from state.db as loops.open_state reads it: with no -wal beside it, no writer has it
+// open, and a read-only open would have to make the -shm file that a sandbox, which can't write the folder, refuses;
+// so it's read as immutable.
+func readLoop(call context.Context, file string, id int, key string, loop *Loop, status *string) error {
+	mode := "mode=ro"
+	if _, err := os.Stat(file + "-wal"); errors.Is(err, fs.ErrNotExist) {
+		mode = "immutable=1"
+	}
+	db, err := sql.Open("sqlite", paths.SQLiteFile(file)+"?"+mode+"&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.QueryRowContext(call, `SELECT project, rule, subject, status FROM loops WHERE id = ? AND workspace = ?`,
+		id, key).Scan(&loop.Project, &loop.Rule, &loop.Subject, status)
 }
 
 func (ctx Context) store(found workspace) (tasks.Store, error) {
