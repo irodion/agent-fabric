@@ -363,12 +363,22 @@ func TestListAndAddTakeAFolderUnderTheHomeAndRefuseAnotherWorkspaces(t *testing.
 
 func TestAFoldersDotDotIsReadWhereItsLinksLead(t *testing.T) {
 	// hop/.. is the folder above where hop leads, as kb note reads it, not the current folder
-	ctx, _ := taskKB(t)
+	ctx, tasks := taskKB(t)
 	child := filepath.Join(ctx.Env["HOME"], "code", "elsewhere", "child")
 	must(t, os.MkdirAll(child, 0o755))
 	must(t, os.Symlink(child, filepath.Join(ctx.Cwd, "hop")))
 	if got := task(ctx, "", "add", "--title", "T", "--project", "hop/.."); got.code != 2 || !strings.Contains(got.stderr, "another workspace") {
 		t.Fatalf("add hop/..: %+v", got)
+	}
+	// and a file to attach: hop/../notes.txt is elsewhere's, as cat reads it
+	must(t, os.WriteFile(filepath.Join(ctx.Cwd, "notes.txt"), []byte("here"), 0o644))
+	must(t, os.WriteFile(filepath.Join(filepath.Dir(child), "notes.txt"), []byte("elsewhere"), 0o644))
+	id := addCard(t, ctx, "--title", "T")
+	if got := task(ctx, "", "attach", id, "hop/../notes.txt"); got.code != 0 {
+		t.Fatalf("attach: %+v", got)
+	}
+	if copied, _ := os.ReadFile(filepath.Join(tasks, id, "notes.txt")); string(copied) != "elsewhere" {
+		t.Fatalf("attached %q", copied)
 	}
 }
 
