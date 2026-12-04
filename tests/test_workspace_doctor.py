@@ -499,7 +499,8 @@ def test_a_write_list_entry_at_a_link_is_named_as_written_and_one_that_holds_it_
     assert rows(report, "sandbox")[-1] == (
         "problem",
         "~/.claude/settings.json",
-        "Claude Code can write ~/work/acme/.fabric, through a symbolic link kb task won't follow",
+        f"Claude Code can write ~/work/acme/.fabric, through the symbolic link {root / '.fabric'}, "
+        "which kb task won't follow",
     )
     assert "Remove ~/work/acme/.fabric from sandbox.filesystem.allowWrite in ~/.claude/settings.json" in all_steps(
         report
@@ -525,6 +526,12 @@ def test_a_linked_tasks_folder_keeps_the_write_lists_messages_and_kbs_own_codex_
         "fixed",
         [str(data / "inbox"), str(data / "tasks"), str(root / ".fabric" / "inbox")],
     )
+    # the next run doesn't ask to take out the inbox kb just added: kb's own folders aren't flagged
+    assert rows(doctor(kb), "sandbox")[-1] == (
+        "ok",
+        "~/.codex/config.toml",
+        "Codex can write every inbox and tasks folder, but 1 tasks folder under a symbolic link",
+    )
 
 
 def test_a_write_list_that_names_a_linked_tasks_folder_is_a_problem(kb: Kb, tmp_path: Path) -> None:
@@ -546,7 +553,7 @@ def test_a_write_list_that_names_a_linked_tasks_folder_is_a_problem(kb: Kb, tmp_
     assert rows(report, "sandbox")[-1] == (
         "problem",
         "~/.codex/config.toml",
-        f"Codex can write {tasks}, through a symbolic link kb task won't follow",
+        f"Codex can write {tasks}, through the symbolic link {tasks}, which kb task won't follow",
     )
     assert f"Remove {tasks} from sandbox_workspace_write.writable_roots in ~/.codex/config.toml" in all_steps(report)
 
@@ -574,7 +581,7 @@ def test_a_linked_tasks_folder_on_the_list_doesnt_stop_fix_adding_the_rest(kb: K
         (
             "problem",
             "~/.codex/config.toml",
-            f"Codex can write {tasks}, through a symbolic link kb task won't follow",
+            f"Codex can write {tasks}, through the symbolic link {tasks}, which kb task won't follow",
         ),
     ]
 
