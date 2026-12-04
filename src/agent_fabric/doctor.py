@@ -129,7 +129,8 @@ def _writable_folder(check: str, folder: Path, env: Mapping[str, str], *, fix: b
     shown = tilde(folder, env)
     # kb task follows no link in the tasks folder's place, or in a workspace root's .fabric/ above it, which an
     # agent can write (§4.12): kb-go's store refuses one, so doctor says so rather than ok.
-    linked = [p for p in (folder.parent, folder) if p.is_symlink() and (p == folder or p.name == ".fabric")]
+    # os.path.islink, not Path.is_symlink, which can raise before 3.14 where lstat fails
+    linked = [p for p in (folder.parent, folder) if (p == folder or p.name == ".fabric") and os.path.islink(p)]
     if check == "tasks" and linked:
         return Row("problem", check, shown, f"{tilde(linked[0], env)} is a symbolic link, which kb task won't follow")
     if not _writable(folder):

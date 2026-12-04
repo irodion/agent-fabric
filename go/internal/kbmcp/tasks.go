@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/irodion/agent-fabric/go/internal/gitinfo"
 	"github.com/irodion/agent-fabric/go/internal/notes"
@@ -81,6 +82,11 @@ func (ctx Context) Sign(call context.Context, agent string) (map[string]string, 
 		args = append(args, "--agent", agent)
 	}
 	out, err := ctx.run(call, args)
+	if err != nil && (strings.Contains(err.Error(), "invalid choice") ||
+		strings.Contains(err.Error(), "unrecognized arguments")) { // argparse's words: a kb without sign
+		return nil, fmt.Errorf("%s has no sign, as a kb older than this kb-go: run scripts/install.sh again: %w",
+			ctx.KB, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +123,7 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 	}
 	project := ""
 	if !args.AllProjects {
-		if project, err = ctx.projectOf(call, args.Project); err != nil {
+		if project, err = ctx.projectOf(args.Project); err != nil {
 			return "", err
 		}
 	}
@@ -145,7 +151,7 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 }
 
 // projectOf is --project as a list takes it: a folder's project where it names a folder, else a project id as given.
-func (ctx Context) projectOf(call context.Context, project string) (string, error) {
+func (ctx Context) projectOf(project string) (string, error) {
 	if project == "" {
 		return gitinfo.ProjectID(ctx.Cwd, ctx.Env)
 	}
@@ -190,7 +196,10 @@ func (ctx Context) Task(call context.Context, id string) (string, error) {
 	return untrusted(taskHeader, "kb-task", text), nil
 }
 
-// oneLine keeps a value an agent wrote on its line of a list.
+// oneLine keeps a value an agent wrote on its line of a list, with no control character, such as a terminal's
+// escape, to reach the user's terminal.
 func oneLine(text string) string {
-	return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " ")
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsControl(r) || r == ' ' || r == ' '
+	}), " ")
 }
