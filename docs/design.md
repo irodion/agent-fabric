@@ -1697,16 +1697,16 @@ Reproduced with --count 50.
   `panel`, whoever typed it, and `kb` refuses `panel` as an agent's name. The board shows card text as plain text,
   as the panel shows drafts (§4.8), so nothing in it renders as a heading or a link. It reads the cards again each
   time it's loaded, and doesn't watch `tasks/`, as the panel watches `state.db`. A move from the page carries a hash
-  of the card the page showed, and is refused if the card has changed since, so a page left open can't undo a newer move or skip a newer comment.
-  The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
+  of the card the page showed, and is refused if the card has changed since, so a page left open can't undo a newer
+  move or skip a newer comment. The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
   keeps notes and cards has no board, and uses `kb task list`. That's accepted for now.
 - **Every file is the agent's** (decided 2026-12-04). An agent can write `tasks/`, while the board, the MCP server,
   the backup and the user's own `kb` run outside its sandbox. So kb treats every file under `tasks/` as an agent
   controls it, as the rules treat a checkout's files (§7). It follows no symbolic link along a path, and refuses a
   `card.md` or attachment with more than one hard link, as either could lead to a file the agent couldn't read
   itself. It opens only regular files, without blocking, and its own lock and new files can't be used to hang or
-  redirect a write. A file it refuses is never read, written, served or backed up: a refused card shows as Format
-  says, and the backup says what it left out. The exact checks belong
+  redirect a write. A file it refuses is never read, written, served or backed up: a refused card shows by its id
+  with its reason, as an unreadable one does (Format), and the backup says what it left out. The exact checks belong
   to the implementation, where each case the reviews of this section named is a test: a symbolic or hard link, an
   inode whose original name was replaced, a dedup tool's links, a FIFO or a held lock, a swap between check and
   open, and a temp file a crash left behind.
@@ -1714,8 +1714,8 @@ Reproduced with --count 50.
   a plain name, no dotfile, not `card.md`. `kb task attach` refuses a file whose name fails it, with exit 2. The
   board serves only an attachment that passes it and the rule above, always with `X-Content-Type-Options: nosniff`.
   It shows one inline only as PNG, JPEG, GIF or WebP, and only when its first bytes match that type. Anything else,
-  SVG included, is sent with `Content-Disposition: attachment`, never rendered as a page. A prototype board over synthetic cards checked the format and these rules in
-  a real browser (2026-12-03).
+  SVG included, is sent with `Content-Disposition: attachment`, never rendered as a page. A prototype board over
+  synthetic cards checked the format and these rules in a real browser (2026-12-03).
 - **What the signatures don't stop.** `tasks/` is on the agents' write lists as the inbox is, so an agent can write a
   card's file itself, past `kb`: forge a comment heading with any name, `panel` included, leave a link, or write
   another workspace's card, as the sandboxes don't enforce the split (§4.11). As with notes (§7), the signatures and
@@ -1822,8 +1822,9 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   the model's vendor, after the input gate (§4.7). Refs are read only from git objects of the note's own project, so a
   note can't get `~/.ssh` or an untracked file sent. The `local` backend sends nothing off the machine.
 - Task cards (§4.12) are untrusted in the same way as notes: agents write them, and can write a card's file
-  directly, past `kb`'s signatures and escaping. `kb` prints them as it prints notes (§4.9), though an agent can also
-  read the folder itself. So, like a note's, a card's text reaches the model of the agent that reads it, and that
+  directly, past `kb`'s signatures and escaping. `kb` gives their text to an agent only through `kb task list`,
+  `kb task show`, `list_tasks` and `get_task`, printed as notes are (§4.9), though an agent can also read the folder
+  itself. So, like a note's, a card's text reaches the model of the agent that reads it, and that
   model's vendor, with no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. Every
   file under `tasks/` is the agent's, and kb and the panel read, show and serve them only under §4.12's rules.
 - Agent notes (§4.10) can carry a prompt injection from whatever the agent read. They are labelled untrusted, never
@@ -2058,7 +2059,8 @@ Open (2026-12-03), for task cards (§4.12):
 
 - Whether finishing a card made from a loop should dismiss the loop. Until that's decided, it doesn't.
 - Whether `done` cards are archived, as ingest moves notes to `done/`, and after how long.
-- Whether cards ever reach a model: as evidence for ingest, or filed on the project's page.
+- Whether cards reach ingest's model or the wiki, which neither reads them now: as evidence for ingest, or filed on
+  the project's page.
 
 Open (2026-11-26):
 
