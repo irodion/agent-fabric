@@ -12,6 +12,7 @@ from agent_fabric.paths import (
     ingest_worktree,
     local_dir,
     quarantine_dir,
+    tasks_dir,
     wiki_dir,
     workspace_data,
 )
@@ -28,6 +29,10 @@ class Workspace:
 
     def inbox(self, env: Mapping[str, str]) -> Path:
         return inbox_dir(env) if self.root is None else self.root / ".fabric" / "inbox"
+
+    def tasks(self, env: Mapping[str, str]) -> Path:
+        """Its task cards, beside its inbox, where agents can write them too (docs/design.md §4.12)."""
+        return tasks_dir(env) if self.root is None else self.root / ".fabric" / "tasks"
 
     def wiki(self, env: Mapping[str, str]) -> Path:
         """Its wiki repo (docs/design.md §4.6): a root's in kb's data, out of the root's `.fabric/`, which an agent

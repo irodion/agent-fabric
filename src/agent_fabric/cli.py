@@ -124,6 +124,8 @@ def run_in(argv: list[str], ctx: Context) -> Result:
     commands.metavar = "{" + ",".join(commands.choices) + "}"  # the user's commands: not paths, after them
     paths_cmd = commands.add_parser("paths")  # for kb-go, so no help of its own
     paths_cmd.add_argument("--project")
+    sign_cmd = commands.add_parser("sign")  # for kb-go's `kb task`, so no help of its own
+    sign_cmd.add_argument("--agent")
     try:
         # main hands these to kb-go before they get here; before argparse, which knows none of their arguments
         if argv[:1] and argv[0] in GO_COMMANDS:
@@ -145,7 +147,11 @@ def _paths(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
     and its search index, so that which workspace a folder is in has one reader until the port reaches it
     (docs/design.md §4.9, §6)."""
     pages = [str(workspace.local(ctx.env)), str(workspace.wiki(ctx.env))]
-    found: dict[str, object] = {"pages": pages, "index": str(workspace.index(ctx.env))}
+    found: dict[str, object] = {
+        "pages": pages,
+        "index": str(workspace.index(ctx.env)),
+        "tasks": str(workspace.tasks(ctx.env)),
+    }
     if args.project is not None:
         # Where kb writes the project's pages, so kb-go never turns a project id into a path itself.
         project = _project_here(args.project, workspace, ctx, "run it from there")
@@ -155,6 +161,21 @@ def _paths(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
             "page": page_path(project),
         }
     return Result(0, json.dumps(found, ensure_ascii=False) + "\n", "")
+
+
+def _sign(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Result:
+    """`kb sign`: the signature a note written here would carry, for the card or comment kb-go's `kb task` writes,
+    so that how a write is signed has one reader until the port reaches it (docs/design.md §4.10, §4.12, §6)."""
+    own = ctx.cwd.resolve()
+    try:
+        agent = detect_agent(
+            ctx.env,
+            args.agent,
+            lambda: at_work(workspace, git_facts(own).project or tilde(own, ctx.env), ctx.env, ctx.now),
+        )
+    except AgentUnknown as e:
+        raise UsageError(str(e)) from None
+    return Result(0, json.dumps(agent, ensure_ascii=False) + "\n", "")
 
 
 # The commands kb-go serves, with their help for `kb --help`: `main` hands them over, `kb <command> --help` too,
@@ -207,6 +228,8 @@ def _notes_command(args: argparse.Namespace, ctx: Context) -> Result:
         return _unreadable_config(e, ctx.env)
     if args.command == "paths":
         return _paths(args, workspace, ctx)
+    if args.command == "sign":
+        return _sign(args, workspace, ctx)
     if args.command == "loops":
         return _loops(args, workspace, ctx)
     if args.command == "loop":
