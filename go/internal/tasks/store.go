@@ -27,9 +27,11 @@ type Store struct {
 type Entry struct {
 	ID          string
 	Card        *Card
-	Problem     string // "": none; else "unreadable: …" or "refused: …"
-	Text        string // the card's file as read, where it passed the check
-	Attachments []Attachment
+	Problem     string       // "": none; else "unreadable: …" or "refused: …"
+	Text        string       // the card's file as read, normalized, where it passed the check; only from Get
+	Attachments []Attachment // only from Get
+	// AttachmentsProblem is why Attachments may not be all of them: the folder couldn't be listed whole.
+	AttachmentsProblem string
 }
 
 // Attachment is a file beside a card, with why kb refuses it, if it does.
@@ -80,7 +82,7 @@ func (s Store) List() ([]Entry, error) {
 		if !ValidID(name) {
 			continue
 		}
-		entry, err := s.entry(root, name)
+		entry, err := s.entry(root, name, false)
 		if errors.Is(err, ErrNoCard) {
 			continue // a file of that name, not a folder
 		}
@@ -126,14 +128,15 @@ func (s Store) Get(id string) (Entry, error) {
 		return Entry{}, err
 	}
 	defer root.Close()
-	entry, err := s.entry(root, id)
+	entry, err := s.entry(root, id, true)
 	if err != nil {
 		return Entry{}, fmt.Errorf("%s: %w", id, err)
 	}
 	return entry, nil
 }
 
-func (s Store) entry(root *os.File, id string) (Entry, error) {
+// entry reads a card, and with whole its file's text and its attachments, which only a reader of one card shows.
+func (s Store) entry(root *os.File, id string, whole bool) (Entry, error) {
 	entry := Entry{ID: id}
 	folder, err := openDir(root, id)
 	if errors.Is(err, ErrNoCard) {
@@ -149,8 +152,11 @@ func (s Store) entry(root *os.File, id string) (Entry, error) {
 		entry.Problem = problem(err)
 		return entry, nil
 	}
-	entry.Card, entry.Text = &card, text
-	entry.Attachments = attachments(folder)
+	entry.Card = &card
+	if whole {
+		entry.Text = text
+		entry.Attachments, entry.AttachmentsProblem = attachments(folder)
+	}
 	return entry, nil
 }
 
@@ -165,7 +171,7 @@ func problem(err error) string {
 	return "unreadable: " + err.Error()
 }
 
-// readCard reads and checks a card's file, giving it as read too.
+// readCard reads and checks a card's file, giving its text too, normalized as Parse reads it.
 func readCard(folder *os.File, id string) (Card, string, error) {
 	file, err := openFile(folder, cardFile, unix.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -179,18 +185,21 @@ func readCard(folder *os.File, id string) (Card, string, error) {
 	if err != nil {
 		return Card{}, "", err
 	}
-	card, err := Parse(id, string(data))
-	return card, string(data), err
+	text := normalize(string(data))
+	card, err := Parse(id, text)
+	return card, text, err
 }
 
 // attachments are the files beside the card whose names pass the check, each with why kb refuses it, if it does;
-// a folder, a dotfile and any other name aren't attachments.
-func attachments(folder *os.File) []Attachment {
+// a folder, a dotfile and any other name aren't attachments. A listing that failed says why, so a short list
+// doesn't pass for the whole one.
+func attachments(folder *os.File) ([]Attachment, string) {
 	names, err := folder.Readdirnames(-1)
 	slices.Sort(names)
 	var found []Attachment
-	if err != nil { // shown, so a short list doesn't pass for the whole one
-		found = append(found, Attachment{Name: "?", Problem: "can't list them all: " + err.Error()})
+	problem := ""
+	if err != nil {
+		problem = "can't list them all: " + err.Error()
 	}
 	for _, name := range names {
 		if !ValidAttachment(name) {
@@ -211,7 +220,7 @@ func attachments(folder *os.File) []Attachment {
 		}
 		found = append(found, attachment)
 	}
-	return found
+	return found, problem
 }
 
 // Add writes a new card in a folder of its own, created exclusively, drawing a new id where one is taken.
@@ -257,11 +266,11 @@ func (s Store) Move(id, status string) error {
 		return fmt.Errorf("%q is no lane: %s", status, strings.Join(Lanes, ", "))
 	}
 	return s.update(id, func(text string) (string, error) {
-		head, rest, _ := strings.Cut(strings.TrimPrefix(text, "---\n"), "---\n")
+		head, rest, _ := split(text) // the card passed Parse, so it has front matter
 		var lines []string
 		for line := range strings.SplitSeq(strings.TrimSuffix(head, "\n"), "\n") {
 			if strings.HasPrefix(line, "status: ") {
-				line = jsonLine("status", status)[:len(jsonLine("status", status))-1]
+				line = strings.TrimSuffix(jsonLine("status", status), "\n")
 			}
 			lines = append(lines, line)
 		}
@@ -282,13 +291,17 @@ func (s Store) Comment(id, author, text string, now time.Time) error {
 		if !strings.HasSuffix(card, "\n") {
 			card += "\n"
 		}
-		if _, comments := body(strings.SplitN(card, "---\n", 3)[2]); comments == "" &&
-			!strings.HasSuffix(card, Comments+"\n") && !strings.Contains(card, "\n"+Comments+"\n") {
+		if _, rest, _ := split(card); !hasComments(rest) {
 			card += "\n" + Comments + "\n"
 		}
 		heading := "### " + now.UTC().Format(stamp) + " · " + author
 		return card + "\n" + heading + "\n" + Escape(text) + "\n", nil
 	})
+}
+
+func hasComments(rest string) bool {
+	_, _, found := body(rest)
+	return found
 }
 
 func isControl(r rune) bool {
@@ -302,8 +315,8 @@ func (s Store) update(id string, change func(string) (string, error)) error {
 		if err != nil {
 			return writeRefused(id, err)
 		}
-		// Parse takes a hand edit's CRLF, so a write does too: the card is written back with kb's own LF.
-		text, err := change(strings.ReplaceAll(before, "\r\n", "\n"))
+		text, err := change(before) // normalized by readCard, so a hand edit's CRLF is written back as LF
+
 		if err != nil {
 			return err
 		}

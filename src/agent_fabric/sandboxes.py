@@ -1,6 +1,7 @@
-"""Do the agents' sandboxes let `kb note` write every workspace's inbox? (docs/design.md §4.10, §4.11)
+"""Do the agents' sandboxes let `kb note` and `kb task` write every workspace's inbox and tasks folder?
+(docs/design.md §4.10, §4.11, §4.12)
 
-Each check reads one agent's settings file and, with `fix`, adds the inboxes it lacks to its write list and changes
+Each check reads one agent's settings file and, with `fix`, adds the folders it lacks to its write list and changes
 nothing else. A file it can't read, or can't edit safely, is reported and left alone."""
 
 import json
@@ -83,7 +84,7 @@ def _named(missing: list[Path], folders: list[Path], env: Mapping[str, str]) -> 
     return ", ".join(tilde(folder, env) for folder in missing)
 
 
-def claude_code(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
+def claude_code(path: Path, folders: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
     """Claude Code's `settings.json`; the JSON is rewritten whole."""
     home = Path(env["HOME"])
     shown = tilde(path, env)
@@ -93,13 +94,13 @@ def claude_code(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix:
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e)
     # `~/` is the home folder, `/` absolute
-    missing = [inbox for inbox in inboxes if not any(inbox.is_relative_to(expand(root, env)) for root in roots)]
+    missing = [folder for folder in folders if not any(folder.is_relative_to(expand(root, env)) for root in roots)]
     if not missing:
-        return Row("ok", "sandbox", shown, f"Claude Code can write {_all(inboxes)}")
+        return Row("ok", "sandbox", shown, f"Claude Code can write {_all(folders)}")
     if not fix:
         verb = "is" if len(missing) == 1 else "are"
-        return Row("missing", "sandbox", shown, f"{_named(missing, inboxes, env)} {verb} not in {CLAUDE_KEY}")
-    entries = [f"~/{inbox.relative_to(home)}" if inbox.is_relative_to(home) else str(inbox) for inbox in missing]
+        return Row("missing", "sandbox", shown, f"{_named(missing, folders, env)} {verb} not in {CLAUDE_KEY}")
+    entries = [f"~/{folder.relative_to(home)}" if folder.is_relative_to(home) else str(folder) for folder in missing]
     roots += entries
     try:
         replace_file(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
@@ -120,15 +121,16 @@ def _codex_table(text: str) -> dict[str, Any] | None:
     return table
 
 
-def _codex_missing(table: dict[str, Any] | None, inboxes: list[Path]) -> list[Path]:
+def _codex_missing(table: dict[str, Any] | None, folders: list[Path]) -> list[Path]:
     roots = (table or {}).get("writable_roots", [])
-    return [inbox for inbox in inboxes if not any(inbox.is_relative_to(root) for root in roots)]
+    return [folder for folder in folders if not any(folder.is_relative_to(root) for root in roots)]
 
 
-def _codex_edit(text: str, table: dict[str, Any] | None, inboxes: list[Path], ours: list[Path]) -> str | None:
-    """The config with the inboxes added, or None where adding lines can't do it (the user edits it by hand).
-    A list kb wrote itself, one line of `ours` alone, is kb's to extend: an earlier kb wrote one without tasks."""
-    listed = ", ".join(json.dumps(str(inbox), ensure_ascii=False) for inbox in inboxes)
+def _codex_edit(text: str, table: dict[str, Any] | None, missing: list[Path], ours: list[Path]) -> str | None:
+    """The config with the missing folders added, or None where adding lines can't do it (the user edits it by
+    hand). A list kb wrote itself, one line of `ours` (every folder kb gives agents) alone, is kb's to extend: an
+    earlier kb wrote one without tasks."""
+    listed = ", ".join(json.dumps(str(folder), ensure_ascii=False) for folder in missing)
     if table is not None and "writable_roots" in table:
         return _codex_extend(text, table, listed, ours)
     nl = "\r\n" if "\r\n" in text else "\n"
@@ -139,7 +141,7 @@ def _codex_edit(text: str, table: dict[str, Any] | None, inboxes: list[Path], ou
     else:
         new += f"{nl if new else ''}[sandbox_workspace_write]{nl}{line}"
     try:
-        return new if not _codex_missing(_codex_table(new), inboxes) else None
+        return new if not _codex_missing(_codex_table(new), missing) else None
     except ValueError:
         return None
 
@@ -167,9 +169,9 @@ def _codex_extend(text: str, table: dict[str, Any], listed: str, ours: list[Path
     return new if after == before else None
 
 
-def codex(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
+def codex(path: Path, folders: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
     """Codex's config is TOML, which the standard library only reads: a fix adds lines, keeps every other byte,
-    and writes only if the result reads back with the inboxes in it. An existing list is the user's to extend, but
+    and writes only if the result reads back with the folders in it. An existing list is the user's to extend, but
     for the one line kb wrote itself."""
     shown = tilde(path, env)
     try:
@@ -177,18 +179,18 @@ def codex(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool)
         table = _codex_table(text)
     except (OSError, ValueError) as e:
         return cant_read("sandbox", shown, e)
-    missing = _codex_missing(table, inboxes)
+    missing = _codex_missing(table, folders)
     if not missing:
-        return Row("ok", "sandbox", shown, f"Codex can write {_all(inboxes)}")
-    named = _named(missing, inboxes, env)
-    new = _codex_edit(text, table, missing, inboxes)  # first, so that without `fix` it says what `fix` would do
+        return Row("ok", "sandbox", shown, f"Codex can write {_all(folders)}")
+    named = _named(missing, folders, env)
+    new = _codex_edit(text, table, missing, folders)  # first, so that without `fix` it says what `fix` would do
     if new is None:
         return Row(
             "problem",
             "sandbox",
             shown,
             f"kb can't add {named} to {CODEX_KEY} without changing other lines",
-            step=f"Add {', '.join(str(inbox) for inbox in missing)} to {CODEX_KEY} in {shown}",
+            step=f"Add {', '.join(str(folder) for folder in missing)} to {CODEX_KEY} in {shown}",
         )
     if not fix:
         return Row("missing", "sandbox", shown, f"{named} {'is' if len(missing) == 1 else 'are'} not in {CODEX_KEY}")
@@ -196,4 +198,4 @@ def codex(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool)
         replace_file(path, new)
     except OSError as e:
         return cant_write("sandbox", shown, e)
-    return Row("fixed", "sandbox", shown, f"added {', '.join(str(inbox) for inbox in missing)} to {CODEX_KEY}")
+    return Row("fixed", "sandbox", shown, f"added {', '.join(str(folder) for folder in missing)} to {CODEX_KEY}")

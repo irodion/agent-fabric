@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,8 +40,7 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, taskUsage)
 		return 2
 	}
-	// Help in the command's place, right after it, or among a command's options; after --, -h is text.
-	if help := []string{"-h", "--help"}; slices.Contains(help, args[0]) || (len(args) > 1 && slices.Contains(help, args[1])) {
+	if args[0] == "-h" || args[0] == "--help" { // a command's own options carry help too: errHelp below
 		fmt.Fprintln(stdout, taskUsage)
 		return 0
 	}
@@ -59,7 +59,10 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 	case errors.As(err, &usage):
 		fmt.Fprintf(stderr, "kb task %s: %v\n%s\n", args[0], usage.error, taskUsage)
 		return 2
-	case errors.As(err, &refusal), errors.As(err, &bad):
+	case errors.As(err, &refusal):
+		fmt.Fprintf(stderr, "kb task %s: %s\n", args[0], strings.TrimSpace(strings.TrimPrefix(refusal.Message, "kb: ")))
+		return 2
+	case errors.As(err, &bad):
 		fmt.Fprintf(stderr, "kb task %s: %v\n", args[0], err)
 		return 2
 	default:
@@ -73,6 +76,21 @@ func usagef(format string, args ...any) error { return usageError{fmt.Errorf(for
 // errHelp is a -h or --help among a command's options.
 var errHelp = errors.New("help")
 
+// commandOptions reads a subcommand's options as every kb-go command does: help is errHelp, and a mistake a usage
+// error; after --, every word is text.
+func commandOptions(args []string, values map[string]*string, lists map[string]*[]string,
+	flags map[string]*bool,
+) ([]string, error) {
+	words, help, err := optionLists(args, values, lists, flags)
+	switch {
+	case help:
+		return nil, errHelp
+	case err != nil:
+		return nil, usageError{err}
+	}
+	return words, nil
+}
+
 func now(ctx kbmcp.Context) time.Time {
 	if ctx.Now != nil {
 		return ctx.Now()
@@ -82,6 +100,12 @@ func now(ctx kbmcp.Context) time.Time {
 
 func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string, error) {
 	command, rest := args[0], args[1:]
+	if command == "move" || command == "attach" || command == "show" { // words alone, after help and --
+		var err error
+		if rest, err = commandOptions(rest, nil, nil, nil); err != nil {
+			return "", err
+		}
+	}
 	switch command {
 	case "add":
 		return taskAdd(call, rest, ctx)
@@ -106,23 +130,20 @@ func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string
 		return taskAttach(call, rest[0], rest[1], ctx)
 	case "list":
 		var list kbmcp.TasksArgs
-		words, help, err := options(rest, map[string]*string{"--status": &list.Status, "--project": &list.Project},
-			map[string]*bool{"--all-projects": &list.AllProjects})
-		if help {
-			return "", errHelp
-		}
-		if err == nil && len(words) > 0 {
-			err = fmt.Errorf("takes no words: %q", strings.Join(words, " "))
-		}
-		if err == nil {
-			err = ctx.CheckTasks(list)
-		}
+		words, err := commandOptions(rest, map[string]*string{"--status": &list.Status, "--project": &list.Project},
+			nil, map[string]*bool{"--all-projects": &list.AllProjects})
 		if err != nil {
+			return "", err
+		}
+		if len(words) > 0 {
+			return "", usagef("takes no words: %q", strings.Join(words, " "))
+		}
+		if err := ctx.CheckTasks(list); err != nil {
 			return "", usageError{err}
 		}
 		return ctx.Tasks(call, list)
 	case "show":
-		if len(rest) != 1 || strings.HasPrefix(rest[0], "-") {
+		if len(rest) != 1 {
 			return "", usagef("takes a card's id")
 		}
 		return ctx.Task(call, rest[0])
@@ -133,49 +154,21 @@ func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string
 // taskAdd is `kb task add`: a new card, signed, in the backlog, for the current folder's project unless asked.
 func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, error) {
 	var title, folder, assignee, agent string
-	var machine, fromStdin bool
+	var machine bool
 	var refs []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "-" {
-			fromStdin = true
-			continue
-		}
-		if arg == "--machine" {
-			machine = true
-			continue
-		}
-		if arg == "-h" || arg == "--help" {
-			return "", errHelp
-		}
-		name, value, joined := strings.Cut(arg, "=")
-		target := map[string]*string{"--title": &title, "--project": &folder, "--assignee": &assignee,
-			"--agent": &agent, "--ref": nil}
-		slot, known := target[name]
-		if !known {
-			if strings.HasPrefix(arg, "-") {
-				return "", usagef("no option %s", name)
-			}
-			return "", usagef("takes no words: %q; give the description on stdin with -", arg)
-		}
-		if !joined {
-			if i+1 == len(args) {
-				return "", usagef("%s needs a value", name)
-			}
-			i++
-			value = args[i]
-		}
-		if value == "" { // --project= would otherwise mean the current folder's
-			return "", usagef("%s needs a value", name)
-		}
-		if !utf8.ValidString(value) { // JSON would write U+FFFD for it, another value than the one given
-			return "", usagef("%s isn't UTF-8", name)
-		}
-		if slot == nil {
-			refs = append(refs, value)
-		} else {
-			*slot = value
-		}
+	words, err := commandOptions(args,
+		map[string]*string{"--title": &title, "--project": &folder, "--assignee": &assignee, "--agent": &agent},
+		map[string]*[]string{"--ref": &refs}, map[string]*bool{"--machine": &machine})
+	if err != nil {
+		return "", err
+	}
+	fromStdin := slices.Equal(words, []string{"-"})
+	if len(words) > 0 && !fromStdin {
+		return "", usagef("takes no words: %q; give the description on stdin with -", strings.Join(words, " "))
+	}
+	// JSON would write U+FFFD for a byte that isn't, another value than the one given
+	if !utf8.ValidString(title + folder + assignee + agent + strings.Join(refs, "")) {
+		return "", usagef("an option's value isn't UTF-8")
 	}
 	title = strings.TrimSpace(title)
 	switch {
@@ -197,56 +190,54 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 	if !utf8.ValidString(description) {
 		return "", usagef("the description isn't UTF-8")
 	}
-	project := notes.Machine
-	if !machine {
-		if folder != "" {
-			path := folder
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(ctx.Cwd, path)
-			}
-			if info, err := os.Stat(path); err != nil || !info.IsDir() {
-				return "", usagef("--project %s: no such folder", folder)
-			}
+	if folder != "" {
+		path := folder
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(ctx.Cwd, path)
 		}
-		var err error
-		if project, err = ctx.Project(call, folder); err != nil {
-			return "", err
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			return "", usagef("--project %s: no such folder", folder)
 		}
+	}
+	store, project, err := ctx.For(call, folder)
+	if err != nil {
+		return "", err
+	}
+	if machine {
+		project = notes.Machine
 	}
 	signature, err := ctx.Sign(call, agent)
 	if err != nil {
 		return "", err
 	}
-	store, err := ctx.Store(call)
-	if err != nil {
-		return "", err
-	}
-	// kb doctor --fix makes it, before an agent's sandbox can grant it; this makes it only outside a sandbox.
-	_ = store.Make()
 	card := tasks.Card{Title: title, Project: project, Agent: signature, Refs: refs, Status: tasks.Lanes[0],
 		Description: description}
 	if assignee = strings.TrimSpace(assignee); assignee != "" {
 		card.Assignee = &assignee
 	}
-	card, err = store.Add(card, now(ctx))
+	added, err := store.Add(card, now(ctx))
+	if errors.Is(err, fs.ErrNotExist) {
+		// kb doctor --fix makes it, before an agent's sandbox can grant it; this makes it only outside a sandbox.
+		if err = store.Make(); err == nil {
+			added, err = store.Add(card, now(ctx))
+		}
+	}
 	if err != nil {
 		return "", err
 	}
+	card = added
 	return card.ID + " " + filepath.Join(store.Dir, card.ID, "card.md") + "\n", nil
 }
 
 // taskComment is `kb task comment`: text at the card's end, signed as a note is and as long as one at most.
 func taskComment(call context.Context, args []string, ctx kbmcp.Context) error {
 	var agent string
-	words, help, err := options(args, map[string]*string{"--agent": &agent}, nil)
-	if help {
-		return errHelp
-	}
-	if err == nil && len(words) != 2 {
-		err = errors.New(`takes a card's id and the text, or - to read it from stdin`)
-	}
+	words, err := commandOptions(args, map[string]*string{"--agent": &agent}, nil, nil)
 	if err != nil {
-		return usageError{err}
+		return err
+	}
+	if len(words) != 2 {
+		return usagef(`takes a card's id and the text, or - to read it from stdin`)
 	}
 	text := words[1]
 	if text == "-" {

@@ -164,16 +164,12 @@ func unreadable(format string, args ...any) error {
 
 // Parse reads a card, checked field by field, since any agent can write it; id is its folder's name.
 func Parse(id, text string) (Card, error) {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	if strings.HasSuffix(text, "\n---") { // front matter that ends the file, its last newline dropped
-		text += "\n"
-	}
-	split := strings.SplitN(text, "---\n", 3)
-	if len(split) != 3 || split[0] != "" {
+	head, rest, ok := split(normalize(text))
+	if !ok {
 		return Card{}, unreadable("no front matter")
 	}
 	values := map[string]json.RawMessage{}
-	for line := range strings.SplitSeq(strings.TrimSuffix(split[1], "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSuffix(head, "\n"), "\n") {
 		key, raw, _ := strings.Cut(line, ": ")
 		if _, twice := values[key]; twice || !json.Valid([]byte(raw)) {
 			return Card{}, unreadable("line %q", key)
@@ -229,8 +225,27 @@ func Parse(id, text string) (Card, error) {
 			return Card{}, unreadable("agent: not a signature")
 		}
 	}
-	card.Description, card.Comments = body(split[2])
+	card.Description, card.Comments, _ = body(rest)
 	return card, nil
+}
+
+// normalize gives a card's file as kb reads and writes it: a hand edit's CRLF as LF, and a final newline after
+// front matter that ends the file.
+func normalize(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if strings.HasSuffix(text, "\n---") {
+		text += "\n"
+	}
+	return text
+}
+
+// split cuts a normalized card into its front matter's lines and its body.
+func split(text string) (head, rest string, ok bool) {
+	after, found := strings.CutPrefix(text, "---\n")
+	if !found {
+		return "", "", false
+	}
+	return strings.Cut(after, "---\n")
 }
 
 // strictly decodes one JSON value into a field's own type: a string, a list of strings, a map of strings, or null
@@ -248,16 +263,16 @@ func strictly(raw json.RawMessage, target any) error {
 	return decoder.Decode(target)
 }
 
-// body splits a card's body at the first line that is exactly the Comments heading.
-func body(text string) (description, comments string) {
+// body splits a card's body at the first line that is exactly the Comments heading, and says whether it has one.
+func body(text string) (description, comments string, found bool) {
 	if strings.HasPrefix(text, Comments+"\n") || text == Comments {
-		return "", strings.TrimPrefix(strings.TrimPrefix(text, Comments), "\n")
+		return "", strings.TrimPrefix(strings.TrimPrefix(text, Comments), "\n"), true
 	}
 	if before, after, found := strings.Cut(text, "\n"+Comments+"\n"); found {
-		return strings.TrimRight(before, "\n"), after
+		return strings.TrimRight(before, "\n"), after, true
 	}
 	if before, found := strings.CutSuffix(text, "\n"+Comments); found {
-		return strings.TrimRight(before, "\n"), ""
+		return strings.TrimRight(before, "\n"), "", true
 	}
-	return strings.TrimRight(text, "\n"), ""
+	return strings.TrimRight(text, "\n"), "", false
 }

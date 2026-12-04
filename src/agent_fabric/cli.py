@@ -167,15 +167,19 @@ def _sign(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resul
     """`kb sign`: the signature a note written here would carry, for the card or comment kb-go's `kb task` writes,
     so that how a write is signed has one reader until the port reaches it (docs/design.md §4.10, §4.12, §6)."""
     own = ctx.cwd.resolve()
+    agent = _signature(args.agent, workspace, lambda: project_id(own, ctx.env), ctx)
+    return Result(0, json.dumps(agent, ensure_ascii=False) + "\n", "")
+
+
+def _signature(
+    claimed: str | None, workspace: Workspace, session_project: typing.Callable[[], str], ctx: Context
+) -> dict[str, str]:
+    """Who signs a write from here: the agent's variable, an --agent, or the hooks' markers for the session's own
+    project, asked only when needed (docs/design.md §4.10); an agent kb can't take is the command line's fault."""
     try:
-        agent = detect_agent(
-            ctx.env,
-            args.agent,
-            lambda: at_work(workspace, git_facts(own).project or tilde(own, ctx.env), ctx.env, ctx.now),
-        )
+        return detect_agent(ctx.env, claimed, lambda: at_work(workspace, session_project(), ctx.env, ctx.now))
     except AgentUnknown as e:
         raise UsageError(str(e)) from None
-    return Result(0, json.dumps(agent, ensure_ascii=False) + "\n", "")
 
 
 # The commands kb-go serves, with their help for `kb --help`: `main` hands them over, `kb <command> --help` too,
@@ -408,10 +412,7 @@ def _note(args: argparse.Namespace, workspace: Workspace, inbox: Inbox, ctx: Con
         """The session's own project, where its hooks' markers are: not the one the note is about."""
         return (facts.project or tilde(own, env)) if where == own else project_id(own, env)
 
-    try:
-        agent = detect_agent(env, args.agent, lambda: at_work(workspace, here(), env, ctx.now))
-    except AgentUnknown as e:
-        raise UsageError(str(e)) from None
+    agent = _signature(args.agent, workspace, here, ctx)
     bases = [where, *([facts.root] if facts.root else [])]
     warnings = [
         f"kb: warning: --ref {ref}: {missing} not found from {tilde(where, env)}\n"

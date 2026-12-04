@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -40,6 +40,10 @@ func (ctx Context) Store(call context.Context) (tasks.Store, error) {
 	if err != nil {
 		return tasks.Store{}, err
 	}
+	return ctx.store(found)
+}
+
+func (ctx Context) store(found workspace) (tasks.Store, error) {
 	if found.Tasks == "" {
 		return tasks.Store{}, fmt.Errorf("%s paths names no tasks folder, as a kb older than this kb-go: run "+
 			"scripts/install.sh again", ctx.KB)
@@ -47,24 +51,27 @@ func (ctx Context) Store(call context.Context) (tasks.Store, error) {
 	return tasks.Store{Dir: found.Tasks}, nil
 }
 
-// Project is a folder's project, as a note written there would name it; it must be in the current folder's
-// workspace, which `kb paths --project` checks.
-func (ctx Context) Project(call context.Context, folder string) (string, error) {
-	if folder != "" {
-		if _, err := ctx.kb(call, "paths", "--project="+folder); err != nil {
-			return "", err
-		}
-	} else {
-		folder = ctx.Cwd
+// For is a folder's project, as a note written there would name it, and the cards of the current folder's
+// workspace, which must hold it too: one `kb paths --project` checks that and names the cards' folder.
+func (ctx Context) For(call context.Context, folder string) (tasks.Store, string, error) {
+	found, err := ctx.workspace(call, folder)
+	if err != nil {
+		return tasks.Store{}, "", err
 	}
-	return gitinfo.ProjectID(resolve(ctx.Cwd, folder), ctx.Env)
+	store, err := ctx.store(found)
+	if err != nil {
+		return tasks.Store{}, "", err
+	}
+	project, err := gitinfo.ProjectID(resolve(ctx.Cwd, folder), ctx.Env)
+	return store, project, err
 }
 
+// resolve is a folder given on the command line, from the current folder; "" is the current folder.
 func resolve(cwd, folder string) string {
-	if strings.HasPrefix(folder, "/") {
+	if filepath.IsAbs(folder) {
 		return folder
 	}
-	return cwd + "/" + folder
+	return filepath.Join(cwd, folder)
 }
 
 // Sign is the signature `kb sign` gives a write from here, as a note's (docs/design.md §4.10).
@@ -73,7 +80,7 @@ func (ctx Context) Sign(call context.Context, agent string) (map[string]string, 
 	if agent != "" {
 		args = append(args, "--agent", agent)
 	}
-	out, err := ctx.kb(call, args...)
+	out, err := ctx.run(call, args)
 	if err != nil {
 		return nil, err
 	}
@@ -83,26 +90,6 @@ func (ctx Context) Sign(call context.Context, agent string) (map[string]string, 
 			"again", ctx.KB, out)
 	}
 	return signature, nil
-}
-
-// kb runs the Python kb in the current folder, as run does, but its exit 2 is a Refusal.
-func (ctx Context) kb(call context.Context, args ...string) (string, error) {
-	command := exec.CommandContext(call, ctx.KB, args...)
-	command.Dir = ctx.Cwd
-	var stdout, stderr strings.Builder
-	command.Stdout, command.Stderr = &stdout, &stderr
-	err := command.Run()
-	said := strings.TrimSpace(strings.TrimPrefix(stderr.String(), "kb: "))
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 2 {
-		return "", &Refusal{said}
-	}
-	if err != nil && said != "" {
-		return "", errors.New(said)
-	}
-	if err != nil {
-		return "", fmt.Errorf("kb %s: %w", args[0], err)
-	}
-	return stdout.String(), nil
 }
 
 // CheckTasks says what's wrong with the filters, the command line's fault.
@@ -160,7 +147,7 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 // projectOf is --project as a list takes it: a folder's project where it names a folder, else a project id as given.
 func (ctx Context) projectOf(call context.Context, project string) (string, error) {
 	if project == "" {
-		return ctx.Project(call, "")
+		return gitinfo.ProjectID(ctx.Cwd, ctx.Env)
 	}
 	if info, err := os.Stat(resolve(ctx.Cwd, project)); err == nil && info.IsDir() {
 		return gitinfo.ProjectID(resolve(ctx.Cwd, project), ctx.Env)
@@ -185,6 +172,9 @@ func (ctx Context) Task(call context.Context, id string) (string, error) {
 	text := entry.Text
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
+	}
+	if entry.AttachmentsProblem != "" {
+		text += "\nattachments: " + entry.AttachmentsProblem + "\n"
 	}
 	if len(entry.Attachments) > 0 {
 		var names []string
