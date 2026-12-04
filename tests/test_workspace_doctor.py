@@ -55,7 +55,8 @@ def test_a_root_that_isnt_there_is_named_and_nothing_is_made_in_it(kb: Kb) -> No
     assert not root.exists()
 
 
-def test_fix_puts_every_inbox_and_tasks_folder_on_the_sandboxes_write_lists(kb: Kb) -> None:
+def test_fix_puts_every_inbox_on_the_sandboxes_write_lists(kb: Kb) -> None:
+    """And every tasks folder beside it (§4.12)."""
     root = a_root(kb, "work", "acme")
     uses_claude_code(kb)
     codex = codex_config(kb, "[tui]\nx = 1\n")
