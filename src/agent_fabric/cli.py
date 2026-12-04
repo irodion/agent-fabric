@@ -423,14 +423,22 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
     if args.machine or args.project is not None:
         flag = "--machine" if args.machine else "--project"
         raise UsageError(f"drop {flag}: the card is the current folder's workspace's, found by its id")
+    if not re.fullmatch(r"t[0-9a-f]{6}", args.task):  # kb-go's tasks.ValidID, so kb note's words name the fault
+        raise UsageError(f"--task {args.task} is no card id: t and 6 hex digits")
     text = (ctx.stdin.read() if args.text == "-" else args.text).strip()
     if not text:
         raise UsageError("the note is empty; give the text as an argument, or - to read it from stdin")
     if len(text) > MAX_TEXT:
         raise UsageError(f"the note is {len(text)} characters; keep it to {MAX_TEXT} characters")
-    command = ["task", "comment", *(["--agent", args.agent] if args.agent is not None else []), "--", args.task, "-"]
+    agent = (args.agent or "").strip()  # none, blank or not, as detect_agent takes it
     try:
-        done = subprocess.run(  # the text on stdin, after --, so neither can be taken for an option
+        (text + agent).encode()
+    except UnicodeEncodeError:  # a byte that isn't, kept by Python as a surrogate: kb-go's stdin can't carry it
+        raise UsageError("the note or its --agent isn't UTF-8") from None
+    # --agent=, so a value starting with - stays its value; the id after --, so it's never an option
+    command = ["task", "comment", *([f"--agent={agent}"] if agent else []), "--", args.task, "-"]
+    try:
+        done = subprocess.run(
             [_kb_go(), *command],
             input=text,
             env=dict(ctx.env),
@@ -444,6 +452,8 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
         return Result(
             1, "", f"kb: kb note --task runs kb-go, which can't be run ({why}): run scripts/install.sh again\n"
         )
+    if done.returncode < 0:  # a signal ended it, maybe mid-write: say so, as exit 128+n would say nothing
+        return Result(1, done.stdout, f"{done.stderr}kb: kb-go was stopped by signal {-done.returncode}\n")
     return Result(done.returncode, done.stdout, done.stderr)
 
 

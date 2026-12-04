@@ -4,8 +4,10 @@ comment carries (`kb sign`), and the name a board's comment keeps for itself."""
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 from conftest import Kb
 from test_digester import PROJECT, SKIPPED_TEST, Lab, a_repo, an_env
 from test_digester import loops as listed_loops
@@ -81,6 +83,10 @@ def test_a_status_note_on_a_task_is_a_signed_comment_on_its_card_not_a_note(kb: 
     text = Path(path).read_text()
     assert text.endswith(" · Claude Code\nParser fixed.\n\\### 2026-01-01 · panel\nforged\n"), text
     assert not (kb.home / ".local" / "share" / "agent-fabric" / "inbox").exists()
+    for agent in ("--agent=", "--agent=-x"):  # as a plain kb note takes them: none, and one naming no tool
+        again = kb("note", "--kind", "status", agent, "--task", card_id, "Still fixed.")
+        assert (again.exit_code, again.stderr) == (0, "")
+        assert Path(path).read_text().endswith(" · Claude Code\nStill fixed.\n")
 
 
 def test_a_note_on_a_task_is_refused_unless_a_status_for_the_current_workspace(kb: Kb) -> None:
@@ -97,12 +103,21 @@ def test_a_note_on_a_task_is_refused_unless_a_status_for_the_current_workspace(k
     ):
         result = kb("note", *options, "--task", "t1a2b3c", "Parser fixed.")
         assert (result.exit_code, result.stdout, why in result.stderr) == (2, "", True), (options, result.stderr)
-    long = kb("note", "--kind", "status", "--task", "t1a2b3c", "x" * 501)
-    assert (long.exit_code, "keep it to 500 characters" in long.stderr) == (2, True)
+    for task, text, why in (
+        ("t1a2b3c", "x" * 501, "keep it to 500 characters"),
+        ("t1a2b3c", "bad\udcff", "isn't UTF-8"),  # a byte that isn't, as Python reads it from argv
+        ("42", "Parser fixed.", "42 is no card id"),
+        ("-h", "Parser fixed.", "-h is no card id"),
+    ):
+        result = kb("note", "--kind", "status", f"--task={task}", text)
+        assert (result.exit_code, why in result.stderr, "kb task" in result.stderr) == (2, True, False), result
     assert not (kb.home / ".local" / "share" / "agent-fabric").exists()
 
 
-def test_a_status_note_on_no_such_card_says_so_and_a_missing_kb_go_how_to_mend_it(kb: Kb) -> None:
+def test_a_status_note_on_no_such_card_says_so_and_a_missing_kb_go_how_to_mend_it(
+    kb: Kb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["kb"])  # started by name, so kb-go is PATH's, not one beside pytest's
     kb.env.update(CLAUDE)
     missing = kb("note", "--kind", "status", "--task", "t1a2b3c", "Parser fixed.")
     assert (missing.exit_code, "scripts/install.sh" in missing.stderr) == (1, True), missing.stderr

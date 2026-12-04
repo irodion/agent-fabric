@@ -118,7 +118,7 @@ func (ctx Context) Resolve(folder string) string {
 func (ctx Context) Sign(call context.Context, agent string) (map[string]string, error) {
 	args := []string{"sign"}
 	if agent != "" {
-		args = append(args, "--agent", agent)
+		args = append(args, "--agent="+agent) // one word, so a value starting with - stays its value
 	}
 	out, err := ctx.run(call, args)
 	if err != nil && (strings.Contains(err.Error(), "invalid choice") ||
