@@ -163,6 +163,7 @@ func TestKbTaskAddFromALoopRefusesAnotherWorkspacesAClosedOrNoLoopAndATitle(t *t
 		"no such loop":        {"--from-loop", "9"},
 		"not a loop's id":     {"--from-loop", "x"},
 		"with a title":        {"--from-loop", "3", "--title", "T"},
+		"with a blank title":  {"--from-loop", "3", "--title", " "},
 		"with a project":      {"--from-loop", "3", "--project", "."},
 		"for the machine":     {"--from-loop", "3", "--machine"},
 	} {
@@ -172,9 +173,34 @@ func TestKbTaskAddFromALoopRefusesAnotherWorkspacesAClosedOrNoLoopAndATitle(t *t
 	}
 }
 
+func TestKbTaskAddFromALoopReadsAnIdleStateDBInAFolderItCantWriteAndTakesKbLoopsForm(t *testing.T) {
+	// fabricd keeps state.db in WAL mode; idle, with no -wal beside it, a read-only open would have to make the -shm
+	// file a sandbox can't, so the folder here is one nobody can write
+	ctx, _ := taskKB(t)
+	loopsDB(t, ctx, []any{3, "", "github.com/acme/app", "debt-marker", "retry.py::# TODO", "open"})
+	file, err := paths.StateDB(ctx.Env)
+	must(t, err)
+	db, err := sql.Open("sqlite", file)
+	must(t, err)
+	_, err = db.Exec(`PRAGMA journal_mode=WAL`)
+	must(t, err)
+	must(t, db.Close())
+	folder := filepath.Dir(file)
+	must(t, os.Chmod(folder, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	id := addCard(t, ctx, "--from-loop", "L3", "--ref", "loop:3") // as kb loops prints it, and kb loop close takes it
+	shown := task(ctx, "", "show", id)
+	if !strings.Contains(shown.stdout, "debt-marker: retry.py::# TODO") || strings.Count(shown.stdout, "loop:3") != 1 {
+		t.Fatalf("%+v", shown)
+	}
+	if entries, _ := os.ReadDir(folder); len(entries) != 1 {
+		t.Fatalf("beside state.db: %v", entries)
+	}
+}
+
 func TestKbTaskAddFromALoopWithoutStateDBSaysThereAreNoLoops(t *testing.T) {
 	ctx, _ := taskKB(t)
-	if got := task(ctx, "", "add", "--from-loop", "1"); got.code != 2 || !strings.Contains(got.stderr, "no loop 1") {
+	if got := task(ctx, "", "add", "--from-loop", "1"); got.code != 2 || !strings.Contains(got.stderr, "no loop L1") {
 		t.Fatalf("%+v", got)
 	}
 }
