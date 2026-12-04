@@ -1,0 +1,392 @@
+package tasks
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// Store is one workspace's `tasks/` folder.
+type Store struct {
+	Dir  string
+	Wait time.Duration // how long a write waits for a card's lock; 0: two seconds
+}
+
+// Entry is a card as a list or a reader sees it: its card, or why kb can't read it or refuses it, by its id alone.
+type Entry struct {
+	ID          string
+	Card        *Card
+	Problem     string // "": none; else "unreadable: …" or "refused: …"
+	Attachments []Attachment
+}
+
+// Attachment is a file beside a card, with why kb refuses it, if it does.
+type Attachment struct {
+	Name, Problem string
+}
+
+// Lane is the entry's lane: its card's, or Unsorted where it has none.
+func (e Entry) Lane() string {
+	if e.Card == nil {
+		return Unsorted
+	}
+	return e.Card.Lane()
+}
+
+const (
+	cardFile = "card.md"
+	lockFile = ".lock"
+)
+
+// ErrNoCard is a card id with no folder in the workspace's tasks.
+var ErrNoCard = errors.New("no such card in this workspace")
+
+// attachmentName is a plain name: no dotfile, no folder, no space (docs/design.md §4.12).
+var attachmentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// ValidAttachment says whether a name passes the attachment check.
+func ValidAttachment(name string) bool { return attachmentName.MatchString(name) && name != cardFile }
+
+// List reads every card in the folder, in lane order, then by created; an id it can't read comes last, in
+// Unsorted, by its id. A folder not named as a card's is passed over, and a folder that isn't there has no cards.
+func (s Store) List() []Entry {
+	root, err := s.root()
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	names, _ := root.Readdirnames(-1)
+	var entries []Entry
+	for _, name := range names {
+		if !ValidID(name) {
+			continue
+		}
+		entry, err := s.entry(root, name)
+		if errors.Is(err, ErrNoCard) {
+			continue // a file of that name, not a folder
+		}
+		entries = append(entries, entry)
+	}
+	slices.SortFunc(entries, func(a, b Entry) int {
+		if d := laneIndex(a.Lane()) - laneIndex(b.Lane()); d != 0 {
+			return d
+		}
+		if a.Card != nil && b.Card != nil {
+			if c := a.Card.Created.Compare(b.Card.Created); c != 0 {
+				return c
+			}
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return entries
+}
+
+func laneIndex(lane string) int {
+	if i := slices.Index(Lanes, lane); i >= 0 {
+		return i
+	}
+	return len(Lanes)
+}
+
+// Get reads one card by its id.
+func (s Store) Get(id string) (Entry, error) {
+	if !ValidID(id) {
+		return Entry{}, fmt.Errorf("%q is no card id: t and 6 hex digits", id)
+	}
+	root, err := s.root()
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return Entry{}, fmt.Errorf("%s: %w", id, ErrNoCard)
+		}
+		return Entry{}, err
+	}
+	defer root.Close()
+	entry, err := s.entry(root, id)
+	if err != nil {
+		return Entry{}, fmt.Errorf("%s: %w", id, err)
+	}
+	return entry, nil
+}
+
+func (s Store) entry(root *os.File, id string) (Entry, error) {
+	entry := Entry{ID: id}
+	folder, err := openDir(root, id)
+	if err != nil {
+		var refused *Refused
+		if errors.As(err, &refused) {
+			entry.Problem = "refused: " + refused.Reason
+			return entry, nil
+		}
+		return entry, err
+	}
+	defer folder.Close()
+	card, err := readCard(folder, id)
+	if err != nil {
+		entry.Problem = problem(err)
+		return entry, nil
+	}
+	entry.Card = &card
+	entry.Attachments = attachments(folder)
+	return entry, nil
+}
+
+func problem(err error) string {
+	var refused *Refused
+	if errors.As(err, &refused) {
+		return "refused: " + refused.Reason
+	}
+	if errors.Is(err, errUnreadable) {
+		return err.Error()
+	}
+	return "unreadable: " + err.Error()
+}
+
+func readCard(folder *os.File, id string) (Card, error) {
+	file, err := openFile(folder, cardFile, unix.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Card{}, unreadable("no %s", cardFile)
+	}
+	if err != nil {
+		return Card{}, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return Card{}, err
+	}
+	return Parse(id, string(data))
+}
+
+// attachments are the files beside the card whose names pass the check, each with why kb refuses it, if it does;
+// a folder, a dotfile and any other name aren't attachments.
+func attachments(folder *os.File) []Attachment {
+	names, _ := folder.Readdirnames(-1)
+	slices.Sort(names)
+	var found []Attachment
+	for _, name := range names {
+		if !ValidAttachment(name) {
+			continue
+		}
+		attachment := Attachment{Name: name}
+		file, err := openFile(folder, name, unix.O_RDONLY, 0)
+		var refused *Refused
+		switch {
+		case err == nil:
+			file.Close()
+		case errors.As(err, &refused) && refused.Folder:
+			continue
+		case errors.As(err, &refused):
+			attachment.Problem = "refused: " + refused.Reason
+		default:
+			continue // gone since it was listed, or one kb can't open at all
+		}
+		found = append(found, attachment)
+	}
+	return found
+}
+
+// Add writes a new card in a folder of its own, created exclusively, drawing a new id where one is taken.
+func (s Store) Add(card Card, now time.Time) (Card, error) {
+	root, err := s.root()
+	if err != nil {
+		return Card{}, err
+	}
+	defer root.Close()
+	card.Created = now.UTC().Truncate(time.Second)
+	for range 20 {
+		card.ID = newID()
+		err = unix.Mkdirat(int(root.Fd()), card.ID, 0o755)
+		if errors.Is(err, unix.EEXIST) {
+			continue
+		}
+		if err != nil {
+			return Card{}, fmt.Errorf("can't create the card's folder: %w", err)
+		}
+		folder, err := openDir(root, card.ID)
+		if err != nil {
+			return Card{}, err
+		}
+		defer folder.Close()
+		return card, replace(folder, Render(card))
+	}
+	return Card{}, errors.New("no free card id after 20 draws")
+}
+
+func newID() string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	return "t" + hex.EncodeToString(b)
+}
+
+// Move rewrites the card's status line and nothing else.
+func (s Store) Move(id, status string) error {
+	if !slices.Contains(Lanes, status) {
+		return fmt.Errorf("%q is no lane: %s", status, strings.Join(Lanes, ", "))
+	}
+	return s.update(id, func(text string) (string, error) {
+		head, rest, _ := strings.Cut(strings.TrimPrefix(text, "---\n"), "---\n")
+		var lines []string
+		for line := range strings.SplitSeq(strings.TrimSuffix(head, "\n"), "\n") {
+			if strings.HasPrefix(line, "status: ") {
+				line = jsonLine("status", status)[:len(jsonLine("status", status))-1]
+			}
+			lines = append(lines, line)
+		}
+		return "---\n" + strings.Join(lines, "\n") + "\n---\n" + rest, nil
+	})
+}
+
+// Comment adds a comment at the end: a heading with its time and author, then its text, escaped.
+func (s Store) Comment(id, author, text string, now time.Time) error {
+	if author == "" || strings.ContainsFunc(author, isControl) || strings.Contains(author, "·") {
+		return fmt.Errorf("%q can't sign a comment's heading", author)
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("the comment is empty")
+	}
+	return s.update(id, func(card string) (string, error) {
+		card = strings.ReplaceAll(card, "\r\n", "\n")
+		if !strings.HasSuffix(card, "\n") {
+			card += "\n"
+		}
+		if _, comments := body(strings.SplitN(card, "---\n", 3)[2]); comments == "" &&
+			!strings.HasSuffix(card, Comments+"\n") && !strings.Contains(card, "\n"+Comments+"\n") {
+			card += "\n" + Comments + "\n"
+		}
+		heading := "### " + now.UTC().Format(stamp) + " · " + author
+		return card + "\n" + heading + "\n" + Escape(text) + "\n", nil
+	})
+}
+
+func isControl(r rune) bool {
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029
+}
+
+// update rewrites a card under its lock, as change gives it: a card kb can't read or refuses isn't written.
+func (s Store) update(id string, change func(string) (string, error)) error {
+	return s.locked(id, func(folder *os.File) error {
+		file, err := openFile(folder, cardFile, unix.O_RDONLY, 0)
+		if err != nil {
+			return writeRefused(id, err)
+		}
+		data, err := io.ReadAll(file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+		if _, err := Parse(id, string(data)); err != nil {
+			return writeRefused(id, err)
+		}
+		text, err := change(string(data))
+		if err != nil {
+			return err
+		}
+		return replace(folder, text)
+	})
+}
+
+func writeRefused(id string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		err = unreadable("no %s", cardFile)
+	}
+	return fmt.Errorf("%s is %s; mend it by hand first", id, problem(err))
+}
+
+// Attach copies a file in by its own name, or the next free one, created exclusively under the card's lock, and
+// gives the name it took.
+func (s Store) Attach(id string, source *os.File, name string) (string, error) {
+	if !ValidAttachment(name) {
+		return "", &BadName{Name: name}
+	}
+	var taken string
+	err := s.locked(id, func(folder *os.File) error {
+		if _, err := readCard(folder, id); err != nil {
+			return writeRefused(id, err)
+		}
+		stem, ext := splitExt(name)
+		for n := 1; n < 1000; n++ {
+			candidate := name
+			if n > 1 {
+				candidate = stem + "-" + strconv.Itoa(n) + ext
+			}
+			if !ValidAttachment(candidate) {
+				break
+			}
+			out, err := create(folder, candidate)
+			if errors.Is(err, unix.EEXIST) {
+				continue
+			}
+			if err == nil {
+				err = write(folder, out, func(f *os.File) error { _, err := io.Copy(f, source); return err })
+			}
+			if err != nil {
+				return err
+			}
+			taken = candidate
+			return nil
+		}
+		return fmt.Errorf("no free name for %s", name)
+	})
+	return taken, err
+}
+
+// BadName is an attachment's name that fails the check.
+type BadName struct{ Name string }
+
+func (e *BadName) Error() string {
+	return fmt.Sprintf("%q isn't an attachment's name: a plain name of letters, digits, '.', '_' and '-', "+
+		"not starting with a dot, not card.md", e.Name)
+}
+
+func splitExt(name string) (string, string) {
+	if i := strings.LastIndex(name, "."); i > 0 {
+		return name[:i], name[i:]
+	}
+	return name, ""
+}
+
+// locked runs a write in the card's folder with its lock held, waiting for it no longer than Wait.
+func (s Store) locked(id string, write func(*os.File) error) error {
+	if !ValidID(id) {
+		return fmt.Errorf("%q is no card id: t and 6 hex digits", id)
+	}
+	root, err := s.root()
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s: %w", id, ErrNoCard)
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	folder, err := openDir(root, id)
+	if err != nil {
+		return fmt.Errorf("%s: %w", id, err)
+	}
+	defer folder.Close()
+	wait := s.Wait
+	if wait == 0 {
+		wait = 2 * time.Second
+	}
+	deadline := time.Now().Add(wait)
+	held, err := lock(folder, func() bool {
+		time.Sleep(10 * time.Millisecond)
+		return time.Now().Before(deadline)
+	})
+	if err != nil {
+		return fmt.Errorf("%s: its lock: %w", id, err)
+	}
+	defer held.Close()
+	return write(folder)
+}
