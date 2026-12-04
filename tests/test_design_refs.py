@@ -12,7 +12,7 @@ DESIGN = ROOT / "docs" / "design.md"
 HEADING = re.compile(r"^#{2,3} (\d+(?:\.\d+)?)\.? ", re.MULTILINE)
 EN_DASH = "\N{EN DASH}"
 REFERENCE = re.compile(r"§(\d+(?:\.\d+)?)(?:[" + EN_DASH + r"-](\d+(?:\.\d+)?))?")  # with a range's end, as §4.1-4.5
-FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
+FENCE = re.compile(r"^[ \t]*(```|~~~).*?^[ \t]*\1", re.MULTILINE | re.DOTALL)  # indented in a list item too
 
 
 def sections(text: str) -> set[str]:
@@ -47,5 +47,5 @@ def test_the_end_of_a_range_is_checked() -> None:
 
 
 def test_a_heading_inside_a_code_block_is_no_section() -> None:
-    known = sections("## 4. Components\n\n```markdown\n## 12 Not a section\n```\n")
-    assert dangling("§4 and §12", known) == ["12"]
+    known = sections("## 4. Components\n\n```markdown\n## 12 Not a section\n```\n- x\n  ~~~\n## 13 Nor this\n  ~~~\n")
+    assert dangling("§4, §12 and §13", known) == ["12", "13"]
