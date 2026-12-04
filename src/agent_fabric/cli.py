@@ -151,6 +151,7 @@ def _paths(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
         "pages": pages,
         "index": str(workspace.index(ctx.env)),
         "tasks": str(workspace.tasks(ctx.env)),
+        "workspace": workspace.key,  # how state.db names it, for a card made from a loop (§4.12)
     }
     if args.project is not None:
         # Where kb writes the project's pages, so kb-go never turns a project id into a path itself.

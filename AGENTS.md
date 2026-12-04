@@ -11,7 +11,8 @@ capture, is built too, with Copilot CLI's and Cursor CLI's own readers, the norm
 `catchup` and `open_loops`, with `kb show`, `kb search`, `kb sessions`, `kb catchup` and `kb reindex` as their twins.
 `kb hook` is in Go too, the Go port's first step (§6). The live panel, `kb panel`, is in Go as well, with rules only:
 its own process and unit, over fabricd's `state.db`, with the turn-end drafts the digester keeps there (§4.8).
-Task cards' `kb task` is in Go, over a workspace's `tasks/`, with `kb doctor` setting the folder up (§4.12).
+Task cards' `kb task` is in Go, over a workspace's `tasks/`, with `kb doctor` setting the folder up, and makes a card
+from an open loop in `state.db` (§4.12).
 The rest of the design, including the panel's model bullets and the other `kb` commands, is still a plan (§9 has the
 phases).
 
@@ -22,8 +23,8 @@ which cite it by section. Read the section before changing what it covers:
 - §4.10: notes, how a note is signed, the hooks, `kb doctor`
 - §4.1: the agentsview pin, its build, the vet gate
 - §4.8: the observer's rules and open loops, `kb loops`
-- §4.12: task cards, `kb task` (the CLI and its setup built; loops to cards, status notes, the board and the tools
-  not yet)
+- §4.12: task cards, `kb task` (the CLI, its setup and cards from loops built; status notes, the board and the
+  tools not yet)
 - §7: anything that reaches an agent's prompt or leaves the machine
 - §10: testing in a real agent, and where each agent records what a hook did
 
@@ -173,7 +174,8 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   under a card's lock, and `safe.go` opens every file through `x/sys/unix`'s `*at` calls with `O_NOFOLLOW` and checks
   what it opened, since an agent can write any file there. `internal/cli/task.go` is the command, and
   `internal/kbmcp/tasks.go` its reads, which ask the Python `kb` for the folder (`kb paths`) and a write's signature
-  (`kb sign`, which refuses `panel`). `kb doctor` gives each workspace a `tasks` row and puts the folder on the
+  (`kb sign`, which refuses `panel`), and read a loop for `--from-loop` from `state.db`, read-only, in the workspace
+  `kb paths` names. `kb doctor` gives each workspace a `tasks` row and puts the folder on the
   sandboxes' write lists with its inbox. The store's tests stage each case the design's reviews named;
   `internal/cli/task_test.go` runs the command with a stand-in `kb`, and `tests/test_task.py` end to end.
 - **fabricd.** `fabricd.start` is the process (`fabricd` on PATH): it reads `[agentsview] port` and `[sessions]

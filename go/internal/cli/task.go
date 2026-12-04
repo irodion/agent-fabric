@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,6 +23,7 @@ import (
 )
 
 const taskUsage = `usage: kb task add --title T [--project FOLDER | --machine] [--ref R]... [--assignee A] [--agent A] [-]
+       kb task add --from-loop <id> [--ref R]... [--assignee A] [--agent A] [-]   a card for an open loop
        kb task move <id> <lane>          a lane: backlog, todo, doing, review, done
        kb task comment <id> [--agent A] ("text" | -)
        kb task attach <id> <file>
@@ -159,13 +161,15 @@ func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string
 	return "", usagef("no command %q", command)
 }
 
-// taskAdd is `kb task add`: a new card, signed, in the backlog, for the current folder's project unless asked.
+// taskAdd is `kb task add`: a new card, signed, in the backlog, for the current folder's project unless asked, or
+// made from one of its workspace's open loops (docs/design.md §4.12).
 func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, error) {
-	var title, folder, assignee, agent string
+	var title, folder, assignee, agent, fromLoop string
 	var machine bool
 	var refs []string
 	words, err := commandOptions(args,
-		map[string]*string{"--title": &title, "--project": &folder, "--assignee": &assignee, "--agent": &agent},
+		map[string]*string{"--title": &title, "--project": &folder, "--assignee": &assignee, "--agent": &agent,
+			"--from-loop": &fromLoop},
 		map[string]*[]string{"--ref": &refs}, map[string]*bool{"--machine": &machine})
 	if err != nil {
 		return "", err
@@ -175,12 +179,14 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 		return "", usagef("takes no words: %q; give the description on stdin with -", strings.Join(words, " "))
 	}
 	// JSON would write U+FFFD for a byte that isn't, another value than the one given
-	if !utf8.ValidString(title + folder + assignee + agent + strings.Join(refs, "")) {
+	if !utf8.ValidString(title + folder + assignee + agent + fromLoop + strings.Join(refs, "")) {
 		return "", usagef("an option's value isn't UTF-8")
 	}
 	title = strings.TrimSpace(title)
 	switch {
-	case title == "":
+	case fromLoop != "" && (title != "" || folder != "" || machine):
+		return "", usagef("--from-loop takes its title and project from the loop: drop --title, --project and --machine")
+	case fromLoop == "" && title == "":
 		return "", usagef("--title is needed")
 	case machine && folder != "":
 		return "", usagef("--project and --machine: give one")
@@ -198,24 +204,18 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 	if !utf8.ValidString(description) {
 		return "", usagef("the description isn't UTF-8")
 	}
-	if folder != "" {
-		if info, err := os.Stat(ctx.Resolve(folder)); err != nil || !info.IsDir() {
-			return "", usagef("--project %s: no such folder", folder)
-		}
-	}
-	store, project, err := ctx.For(call, folder)
+	store, card, err := newCard(call, ctx, fromLoop, folder, machine)
 	if err != nil {
 		return "", err
 	}
-	if machine {
-		project = notes.Machine
+	if card.Loop == nil {
+		card.Title = title
 	}
-	signature, err := ctx.Sign(call, agent)
-	if err != nil {
+	card.Refs = append(card.Refs, refs...)
+	if card.Agent, err = ctx.Sign(call, agent); err != nil {
 		return "", err
 	}
-	card := tasks.Card{Title: title, Project: project, Agent: signature, Refs: refs, Status: tasks.Lanes[0],
-		Description: description}
+	card.Status, card.Description = tasks.Lanes[0], description
 	if assignee = strings.TrimSpace(assignee); assignee != "" {
 		card.Assignee = &assignee
 	}
@@ -231,6 +231,36 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 	}
 	card = added
 	return card.ID + " " + filepath.Join(store.Dir, card.ID, "card.md") + "\n", nil
+}
+
+// newCard is a card's store and what kb task add takes from where it's made: the open loop given, its title, its
+// project, the loop and a ref to it; else the folder's project, or the machine's.
+func newCard(call context.Context, ctx kbmcp.Context, fromLoop, folder string, machine bool) (
+	tasks.Store, tasks.Card, error,
+) {
+	if fromLoop != "" {
+		id, err := strconv.Atoi(fromLoop)
+		if err != nil || id < 1 || strconv.Itoa(id) != fromLoop {
+			return tasks.Store{}, tasks.Card{}, usagef("--from-loop %s: a loop's id is a number, as kb loops shows it",
+				fromLoop)
+		}
+		store, loop, err := ctx.FromLoop(call, id)
+		if err != nil {
+			return tasks.Store{}, tasks.Card{}, err
+		}
+		return store, tasks.Card{Title: loop.Rule + ": " + loop.Subject, Project: loop.Project, Loop: &fromLoop,
+			Refs: []string{"loop:" + fromLoop}}, nil
+	}
+	if folder != "" {
+		if info, err := os.Stat(ctx.Resolve(folder)); err != nil || !info.IsDir() {
+			return tasks.Store{}, tasks.Card{}, usagef("--project %s: no such folder", folder)
+		}
+	}
+	store, project, err := ctx.For(call, folder)
+	if machine {
+		project = notes.Machine
+	}
+	return store, tasks.Card{Project: project}, err
 }
 
 // taskComment is `kb task comment`: text at the card's end, signed as a note is and as long as one at most.

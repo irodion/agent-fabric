@@ -4,6 +4,7 @@ package cli_test
 
 import (
 	"bytes"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/cli"
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
 	"github.com/irodion/agent-fabric/go/internal/paths"
+	_ "modernc.org/sqlite"
 )
 
 var now = time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
@@ -31,7 +33,7 @@ if [ "$1" = paths ]; then
   case "$2$real" in --project=*elsewhere|*/elsewhere) echo "kb: --project elsewhere: that folder is in another workspace" >&2; exit 2;; esac
   project=''
   if [ -n "$2" ]; then project=', "project": {"session": "s", "page": "p", "note": "n"}'; fi
-  echo '{"pages": ["` + home + `/wiki"], "index": "` + home + `/index.db", "tasks": "` + tasks + `"'"$project"'}'; exit
+  echo '{"pages": ["` + home + `/wiki"], "index": "` + home + `/index.db", "tasks": "` + tasks + `", "workspace": ""'"$project"'}'; exit
 fi
 if [ "$1" = sign ]; then
   if [ "$3" = panel ]; then echo "kb: panel signs the board's comments" >&2; exit 2; fi
@@ -98,6 +100,82 @@ func TestKbTaskAddWritesASignedCardForTheCurrentProjectAndNamesIt(t *testing.T) 
 		"refs: [\"tests/a.py\", \"docs/b.md\"]\nloop: null\nstatus: \"backlog\"\n---\nWhat the task is.\n\n## Comments\n"
 	if string(data) != want {
 		t.Fatalf("card.md:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// loopsDB is fabricd's state.db with its loops table, as loops.py makes it, holding these rows: id, workspace,
+// project, rule, subject, status.
+func loopsDB(t *testing.T, ctx kbmcp.Context, rows ...[]any) {
+	t.Helper()
+	file, err := paths.StateDB(ctx.Env)
+	must(t, err)
+	must(t, os.MkdirAll(filepath.Dir(file), 0o755))
+	db, err := sql.Open("sqlite", file)
+	must(t, err)
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE loops (id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, project TEXT NOT NULL,
+		rule TEXT NOT NULL, subject TEXT NOT NULL, opened_in TEXT NOT NULL, status TEXT NOT NULL,
+		changed_at TEXT NOT NULL, reason TEXT, UNIQUE (workspace, project, rule, subject))`)
+	must(t, err)
+	for _, row := range rows {
+		_, err := db.Exec(`INSERT INTO loops VALUES (?, ?, ?, ?, ?, 's0', ?, '2026-12-01T08:00:00Z', NULL)`, row...)
+		must(t, err)
+	}
+}
+
+func TestKbTaskAddFromALoopTakesItsRuleSubjectAndProject(t *testing.T) {
+	ctx, tasks := taskKB(t)
+	loopsDB(t, ctx, []any{7, "", "github.com/acme/app", "failing-test", "tests/test_parse.py", "open"})
+	got := task(ctx, "", "add", "--from-loop", "7", "--assignee", "Codex")
+	found := added.FindStringSubmatch(got.stdout)
+	if got.code != 0 || found == nil || got.stderr != "" {
+		t.Fatalf("%+v", got)
+	}
+	data, err := os.ReadFile(filepath.Join(tasks, found[1], "card.md"))
+	must(t, err)
+	want := "---\nschema: \"fabric.task/1\"\nid: \"" + found[1] + "\"\ntitle: \"failing-test: tests/test_parse.py\"\n" +
+		"project: \"github.com/acme/app\"\nassignee: \"Codex\"\n" +
+		"agent: {\"name\": \"Codex\", \"from\": \"env\", \"session\": \"s1\"}\ncreated: \"2026-12-02T08:00:00Z\"\n" +
+		"refs: [\"loop:7\"]\nloop: \"7\"\nstatus: \"backlog\"\n---\n## Comments\n"
+	if string(data) != want {
+		t.Fatalf("card.md:\n%s\nwant:\n%s", data, want)
+	}
+	// the loop is left as it is: state.db is read, never written
+	db, err := sql.Open("sqlite", filepath.Join(ctx.Env["HOME"], ".local", "share", "agent-fabric", "state.db"))
+	must(t, err)
+	defer db.Close()
+	var status string
+	must(t, db.QueryRow(`SELECT status FROM loops WHERE id = 7`).Scan(&status))
+	if status != "open" {
+		t.Fatalf("loop 7 is %s", status)
+	}
+}
+
+func TestKbTaskAddFromALoopRefusesAnotherWorkspacesAClosedOrNoLoopAndATitle(t *testing.T) {
+	ctx, _ := taskKB(t)
+	loopsDB(t, ctx,
+		[]any{1, "/work/other", "github.com/acme/app", "failing-test", "a.py", "open"},
+		[]any{2, "", "github.com/acme/app", "failing-test", "b.py", "closed"},
+		[]any{3, "", "github.com/acme/app", "failing-test", "c.py", "open"})
+	for name, args := range map[string][]string{
+		"another workspace's": {"--from-loop", "1"},
+		"closed":              {"--from-loop", "2"},
+		"no such loop":        {"--from-loop", "9"},
+		"not a loop's id":     {"--from-loop", "x"},
+		"with a title":        {"--from-loop", "3", "--title", "T"},
+		"with a project":      {"--from-loop", "3", "--project", "."},
+		"for the machine":     {"--from-loop", "3", "--machine"},
+	} {
+		if got := task(ctx, "", append([]string{"add"}, args...)...); got.code != 2 || got.stdout != "" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+func TestKbTaskAddFromALoopWithoutStateDBSaysThereAreNoLoops(t *testing.T) {
+	ctx, _ := taskKB(t)
+	if got := task(ctx, "", "add", "--from-loop", "1"); got.code != 2 || !strings.Contains(got.stderr, "no loop 1") {
+		t.Fatalf("%+v", got)
 	}
 }
 
