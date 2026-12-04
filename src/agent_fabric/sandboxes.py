@@ -125,12 +125,13 @@ def _codex_missing(table: dict[str, Any] | None, inboxes: list[Path]) -> list[Pa
     return [inbox for inbox in inboxes if not any(inbox.is_relative_to(root) for root in roots)]
 
 
-def _codex_edit(text: str, table: dict[str, Any] | None, inboxes: list[Path]) -> str | None:
-    """The config with the inboxes added, or None where adding lines can't do it (the user edits it by hand)."""
-    if table is not None and "writable_roots" in table:
-        return None
-    nl = "\r\n" if "\r\n" in text else "\n"
+def _codex_edit(text: str, table: dict[str, Any] | None, inboxes: list[Path], ours: list[Path]) -> str | None:
+    """The config with the inboxes added, or None where adding lines can't do it (the user edits it by hand).
+    A list kb wrote itself, one line of `ours` alone, is kb's to extend: an earlier kb wrote one without tasks."""
     listed = ", ".join(json.dumps(str(inbox), ensure_ascii=False) for inbox in inboxes)
+    if table is not None and "writable_roots" in table:
+        return _codex_extend(text, table, listed, ours)
+    nl = "\r\n" if "\r\n" in text else "\n"
     line = f"writable_roots = [{listed}]{nl}"
     new = text if not text or text.endswith("\n") else text + nl
     if table is not None and (header := CODEX_TABLE.search(new)):
@@ -143,9 +144,33 @@ def _codex_edit(text: str, table: dict[str, Any] | None, inboxes: list[Path]) ->
         return None
 
 
+KB_ROOTS = re.compile(r'^writable_roots = \[(?P<items>"[^"\\\r\n]*"(?:, "[^"\\\r\n]*")*)\](?=\r?\n|\Z)', re.MULTILINE)
+
+
+def _codex_extend(text: str, table: dict[str, Any], listed: str, ours: list[Path]) -> str | None:
+    """The config with kb's own writable_roots line extended, where it holds only kb's folders and the result reads
+    back as that list and the new ones, with nothing else changed."""
+    lines, roots = list(KB_ROOTS.finditer(text)), table["writable_roots"]
+    if (
+        len(lines) != 1
+        or not isinstance(roots, list)
+        or not all(isinstance(r, str) and Path(r) in ours for r in roots)
+    ):
+        return None
+    end = lines[0].end("items")
+    new = f"{text[:end]}, {listed}{text[end:]}"
+    try:
+        before, after = tomllib.loads(text), tomllib.loads(new)
+    except ValueError:
+        return None
+    before["sandbox_workspace_write"]["writable_roots"] += json.loads(f"[{listed}]")
+    return new if after == before else None
+
+
 def codex(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool) -> Row:
     """Codex's config is TOML, which the standard library only reads: a fix adds lines, keeps every other byte,
-    and writes only if the result reads back with the inboxes in it. An existing list is the user's to extend."""
+    and writes only if the result reads back with the inboxes in it. An existing list is the user's to extend, but
+    for the one line kb wrote itself."""
     shown = tilde(path, env)
     try:
         text = path.read_bytes().decode("utf-8") if path.exists() else ""  # bytes: keeps CRLF line endings
@@ -156,7 +181,7 @@ def codex(path: Path, inboxes: list[Path], env: Mapping[str, str], *, fix: bool)
     if not missing:
         return Row("ok", "sandbox", shown, f"Codex can write {_all(inboxes)}")
     named = _named(missing, inboxes, env)
-    new = _codex_edit(text, table, missing)  # first, so that without `fix` it says what `fix` would do
+    new = _codex_edit(text, table, missing, inboxes)  # first, so that without `fix` it says what `fix` would do
     if new is None:
         return Row(
             "problem",

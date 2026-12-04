@@ -1727,7 +1727,9 @@ Reproduced with --count 50.
 - **Built** (2026-12-04): `kb task` and the store in kb-go (`internal/tasks`), with the choices the text above left
   open. A new card starts in `backlog`. A comment is held to a note's 500 characters. `kb task list` prints a line
   per card, its id, lane, title and project, and a card kb can't read or refuses whatever the filters. `kb task add`
-  makes `tasks/` where `kb doctor --fix` hasn't, which works only outside a sandbox. Each open under `tasks/` is
+  makes `tasks/` where `kb doctor --fix` hasn't, which works only outside a sandbox; neither `tasks/` nor the
+  `.fabric/` above it may be a link. `--fix` extends the `writable_roots` line an earlier kb wrote with the inbox
+  alone, and leaves a list with the user's own roots to them. Each open under `tasks/` is
   relative to the folder already opened, with `O_NOFOLLOW` and without blocking, and the checks are made on the
   file opened. A hard link whose other name was removed has one link again, so kb can't tell it from the card's own
   file and takes it as one: only the agent's path reaches it now. Each case the reviews named is a test in

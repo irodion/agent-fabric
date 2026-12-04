@@ -39,7 +39,8 @@ func runTask(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, taskUsage)
 		return 2
 	}
-	if args[0] == "-h" || args[0] == "--help" || slices.Contains(args[1:], "--help") || slices.Contains(args[1:], "-h") {
+	// Help only in the command's place or right after it: later, -h can be a comment's text.
+	if help := []string{"-h", "--help"}; slices.Contains(help, args[0]) || (len(args) > 1 && slices.Contains(help, args[1])) {
 		fmt.Fprintln(stdout, taskUsage)
 		return 0
 	}
@@ -203,7 +204,7 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 		return "", err
 	}
 	// kb doctor --fix makes it, before an agent's sandbox can grant it; this makes it only outside a sandbox.
-	_ = os.MkdirAll(store.Dir, 0o755)
+	_ = store.Make()
 	card := tasks.Card{Title: title, Project: project, Agent: signature, Refs: refs, Status: tasks.Lanes[0],
 		Description: description}
 	if assignee = strings.TrimSpace(assignee); assignee != "" {

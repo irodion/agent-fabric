@@ -60,11 +60,15 @@ var attachmentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 func ValidAttachment(name string) bool { return attachmentName.MatchString(name) && name != cardFile }
 
 // List reads every card in the folder, in lane order, then by created; an id it can't read comes last, in
-// Unsorted, by its id. A folder not named as a card's is passed over, and a folder that isn't there has no cards.
-func (s Store) List() []Entry {
+// Unsorted, by its id. A folder not named as a card's is passed over, and a folder that isn't there has no cards;
+// one kb refuses or can't open is an error.
+func (s Store) List() ([]Entry, error) {
 	root, err := s.root()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer root.Close()
 	names, _ := root.Readdirnames(-1)
@@ -83,14 +87,20 @@ func (s Store) List() []Entry {
 		if d := laneIndex(a.Lane()) - laneIndex(b.Lane()); d != 0 {
 			return d
 		}
-		if a.Card != nil && b.Card != nil {
+		if (a.Card == nil) != (b.Card == nil) { // one kb can't read comes after every card it can
+			if a.Card == nil {
+				return 1
+			}
+			return -1
+		}
+		if a.Card != nil {
 			if c := a.Card.Created.Compare(b.Card.Created); c != 0 {
 				return c
 			}
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	return entries
+	return entries, nil
 }
 
 func laneIndex(lane string) int {
@@ -217,11 +227,15 @@ func (s Store) Add(card Card, now time.Time) (Card, error) {
 			return Card{}, fmt.Errorf("can't create the card's folder: %w", err)
 		}
 		folder, err := openDir(root, card.ID)
-		if err != nil {
+		if err == nil {
+			err = replace(folder, Render(card))
+			folder.Close()
+		}
+		if err != nil { // an empty folder would show as an unreadable card
+			_ = unix.Unlinkat(int(root.Fd()), card.ID, unix.AT_REMOVEDIR)
 			return Card{}, err
 		}
-		defer folder.Close()
-		return card, replace(folder, Render(card))
+		return card, nil
 	}
 	return Card{}, errors.New("no free card id after 20 draws")
 }
@@ -260,7 +274,6 @@ func (s Store) Comment(id, author, text string, now time.Time) error {
 		return errors.New("the comment is empty")
 	}
 	return s.update(id, func(card string) (string, error) {
-		card = strings.ReplaceAll(card, "\r\n", "\n")
 		if !strings.HasSuffix(card, "\n") {
 			card += "\n"
 		}
@@ -284,7 +297,8 @@ func (s Store) update(id string, change func(string) (string, error)) error {
 		if err != nil {
 			return writeRefused(id, err)
 		}
-		text, err := change(before)
+		// Parse takes a hand edit's CRLF, so a write does too: the card is written back with kb's own LF.
+		text, err := change(strings.ReplaceAll(before, "\r\n", "\n"))
 		if err != nil {
 			return err
 		}

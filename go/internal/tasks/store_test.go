@@ -130,7 +130,9 @@ func TestListGivesEveryCardInLaneOrderThenCreated(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ids []string
-	for _, entry := range store.List() {
+	entries, err := store.List()
+	must(t, err)
+	for _, entry := range entries {
 		ids = append(ids, entry.ID)
 	}
 	want := []string{first, later.ID, done, odd}
@@ -141,7 +143,7 @@ func TestListGivesEveryCardInLaneOrderThenCreated(t *testing.T) {
 
 func TestListOfAFolderThatIsntThereIsEmpty(t *testing.T) {
 	store := tasks.Store{Dir: filepath.Join(t.TempDir(), "tasks")}
-	if entries := store.List(); len(entries) != 0 {
+	if entries, err := store.List(); len(entries) != 0 || err != nil {
 		t.Fatalf("entries %v", entries)
 	}
 }
@@ -183,7 +185,7 @@ func TestACardThatFailsTheCheckShowsByItsIdAlone(t *testing.T) {
 		if entry.Card != nil || !strings.HasPrefix(entry.Problem, "unreadable") || entry.Lane() != "unsorted" {
 			t.Errorf("%s: entry %+v", name, entry)
 		}
-		if listed := store.List(); len(listed) != 1 || listed[0].ID != id {
+		if listed, _ := store.List(); len(listed) != 1 || listed[0].ID != id {
 			t.Errorf("%s: list %+v", name, listed)
 		}
 	}

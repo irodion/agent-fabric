@@ -29,8 +29,10 @@ const Unsorted = "unsorted"
 
 var (
 	idForm = regexp.MustCompile(`^t[0-9a-f]{6}$`)
-	// A line that would start a heading: up to three spaces, then #.
-	heading = regexp.MustCompile(`(?m)^( {0,3})#`)
+	// A line that would start a heading: up to three spaces, then #; or underline the line above it as one.
+	heading = regexp.MustCompile(`(?m)^( {0,3})(#|=+[ \t]*$|-+[ \t]*$)`)
+	// A carriage return, which markdown takes for a line's end too.
+	lineEnd = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 )
 
 // Card is a card's front matter and body.
@@ -60,8 +62,8 @@ func (c Card) Lane() string {
 func ValidID(id string) bool { return idForm.MatchString(id) }
 
 // Escape keeps text from starting a heading of its own, in a description or a comment: a line that would is written
-// with a backslash before its #, which markdown shows as the # itself.
-func Escape(text string) string { return heading.ReplaceAllString(text, `$1\#`) }
+// with a backslash before its # or its underline, which markdown shows as the character itself.
+func Escape(text string) string { return heading.ReplaceAllString(lineEnd.Replace(text), `$1\$2`) }
 
 func jsonLine(key string, value any) string {
 	var b bytes.Buffer

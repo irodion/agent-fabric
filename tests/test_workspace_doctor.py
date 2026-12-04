@@ -86,7 +86,11 @@ def test_fix_puts_every_inbox_on_the_sandboxes_write_lists(kb: Kb) -> None:
 def test_an_inbox_missing_from_codexs_own_list_is_named_for_the_user_to_add(kb: Kb) -> None:
     root = a_root(kb, "work", "acme")
     default = kb.home / ".local" / "share" / "agent-fabric"
-    codex_config(kb, f'[sandbox_workspace_write]\nwritable_roots = ["{default / "inbox"}", "{default / "tasks"}"]\n')
+    # A root of the user's own beside kb's, so the list isn't kb's to extend.
+    codex_config(
+        kb,
+        f'[sandbox_workspace_write]\nwritable_roots = ["/srv/cache", "{default / "inbox"}", "{default / "tasks"}"]\n',
+    )
 
     steps = all_steps(doctor(kb, "--fix"))
 

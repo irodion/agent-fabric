@@ -274,3 +274,17 @@ func (r ran) err() error {
 type runError struct{ r ran }
 
 func (e *runError) Error() string { return e.r.stderr }
+
+func TestAHelpWordAfterACardsIdIsAComment(t *testing.T) {
+	ctx, _ := taskKB(t)
+	id := addCard(t, ctx, "--title", "A card")
+	if got := task(ctx, "", "comment", id, "--", "--help"); got.code != 0 || got.stdout != "" {
+		t.Fatalf("comment: %+v", got)
+	}
+	if show := task(ctx, "", "show", id); !strings.Contains(show.stdout, "· Codex\n--help\n") {
+		t.Fatalf("show:\n%s", show.stdout)
+	}
+	if got := task(ctx, "", "comment", "--help"); got.code != 0 || !strings.Contains(got.stdout, "kb task") {
+		t.Fatalf("help: %+v", got)
+	}
+}
