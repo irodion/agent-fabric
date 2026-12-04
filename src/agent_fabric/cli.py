@@ -227,15 +227,20 @@ def _setup_command(args: argparse.Namespace, ctx: Context) -> Result:
 
 
 def _notes_command(args: argparse.Namespace, ctx: Context) -> Result:
-    """`kb note`, `kb inbox` and `kb paths`, on the current folder's workspace (docs/design.md §4.11)."""
+    """`kb note`, `kb inbox`, `kb loops`, `kb loop close` and kb-go's `kb paths`, `kb sign` and `kb loopcard`, on the
+    current folder's workspace (docs/design.md §4.11)."""
     try:
         workspace = workspace_of(ctx.cwd, ctx.env)
     except (OSError, ValueError) as e:  # TOMLDecodeError too
         return _unreadable_config(e, ctx.env)
+    by_id: dict[str, typing.Callable[[str, Workspace, Context], Result]] = {
+        "loop": _loop_close,
+        "loopcard": _loopcard,
+    }
     if run := {"paths": _paths, "sign": _sign, "loops": _loops}.get(args.command):
         return run(args, workspace, ctx)
-    if args.command in ("loop", "loopcard"):
-        return (_loop_close if args.command == "loop" else _loopcard)(args.id, workspace, ctx)
+    if close_or_card := by_id.get(args.command):
+        return close_or_card(args.id, workspace, ctx)
     inbox = Inbox(workspace.inbox(ctx.env))
     return _note(args, workspace, inbox, ctx) if args.command == "note" else _inbox(args, workspace, inbox, ctx)
 
@@ -332,7 +337,8 @@ def _loopcard(value: str, workspace: Workspace, ctx: Context) -> Result:
         except sqlite3.Error as e:
             if "no such table" in str(e):  # fabricd hasn't kept a loop yet
                 break
-            # once more first: fabricd may have opened or closed it between open_state's -wal check and the read
+            # once more first: fabricd may have opened or closed it between open_state's -wal check and the read,
+            # which then fails; a read that succeeds can be a moment old, as any read is
             if attempt == 2:
                 return Result(1, "", f"kb: can't read {tilde(path, ctx.env)}: {e}\n")
     if found is None:
