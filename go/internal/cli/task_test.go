@@ -28,7 +28,9 @@ func taskKB(t *testing.T) (kbmcp.Context, string) {
 	body := `#!/bin/sh
 if [ "$1" = paths ]; then
   if [ "$2" = --project=elsewhere ]; then echo "kb: --project elsewhere: that folder is in another workspace" >&2; exit 2; fi
-  echo '{"pages": ["` + home + `/wiki"], "index": "` + home + `/index.db", "tasks": "` + tasks + `"}'; exit
+  project=''
+  if [ -n "$2" ]; then project=', "project": {"session": "s", "page": "p", "note": "n"}'; fi
+  echo '{"pages": ["` + home + `/wiki"], "index": "` + home + `/index.db", "tasks": "` + tasks + `"'"$project"'}'; exit
 fi
 if [ "$1" = sign ]; then
   if [ "$3" = panel ]; then echo "kb: panel signs the board's comments" >&2; exit 2; fi
@@ -304,6 +306,16 @@ func TestAddRefusesAnEmptyOrNonUTF8Value(t *testing.T) {
 	for _, args := range [][]string{{"--title", "T", "--project="}, {"--title", "T", "--ref", "a\xff.py"}, {"--title", "T", "--assignee", "\xff"}} {
 		if got := task(ctx, "", append([]string{"add"}, args...)...); got.code != 2 {
 			t.Errorf("%q: %+v", args, got)
+		}
+	}
+}
+
+func TestHelpAfterAPositionalCommandsWordsPrintsTheUsage(t *testing.T) {
+	ctx, _ := taskKB(t)
+	id := addCard(t, ctx, "--title", "A card")
+	for _, args := range [][]string{{"move", id, "-h"}, {"attach", id, "--help"}, {"show", "-h"}} {
+		if got := task(ctx, "", args...); got.code != 0 || !strings.Contains(got.stdout, "kb task") {
+			t.Errorf("%v: %+v", args, got)
 		}
 	}
 }

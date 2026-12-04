@@ -131,6 +131,13 @@ func searchArgs(args []string) (search kbmcp.SearchArgs, help bool, err error) {
 // options reads a command's words and options, in any order: each of `values` with its value as the next argument
 // or after `=`, each of `flags` alone, and -h or --help, which asks for the usage; everything after `--` is words.
 func options(args []string, values map[string]*string, flags map[string]*bool) (words []string, help bool, err error) {
+	return optionLists(args, values, nil, flags)
+}
+
+// optionLists is options with lists too: an option given again adds to its list.
+func optionLists(args []string, values map[string]*string, lists map[string]*[]string, flags map[string]*bool) (
+	words []string, help bool, err error,
+) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -152,7 +159,8 @@ func options(args []string, values map[string]*string, flags map[string]*bool) (
 			return nil, false, fmt.Errorf("%s takes no value", name)
 		}
 		target, known := values[name]
-		if !known {
+		list, listed := lists[name]
+		if !known && !listed {
 			return nil, false, fmt.Errorf("no option %s; put a word that starts with - after --", name)
 		}
 		if !joined {
@@ -165,7 +173,11 @@ func options(args []string, values map[string]*string, flags map[string]*bool) (
 		if value == "" { // which the tool takes for no option, wider than asked for
 			return nil, false, fmt.Errorf("%s needs a value", name)
 		}
-		*target = value
+		if listed {
+			*list = append(*list, value)
+		} else {
+			*target = value
+		}
 	}
 	return words, false, nil
 }

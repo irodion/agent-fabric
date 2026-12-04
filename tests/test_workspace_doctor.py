@@ -459,3 +459,19 @@ def test_a_roots_wiki_in_kbs_data_that_is_a_link_is_a_problem_and_isnt_followed(
     rows_ = rows(lab.kb("doctor").stdout, "wiki")
 
     assert [(status, "is a link" in detail) for status, _, detail in rows_] == [("problem", True)]
+
+
+def test_a_link_in_place_of_a_roots_fabric_folder_is_a_problem_for_tasks(kb: Kb, tmp_path: Path) -> None:
+    """kb task follows no link below a workspace root (§4.12), so doctor doesn't say ok to one either."""
+    root = a_root(kb, "work", "acme")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "tasks").mkdir(parents=True)
+    (elsewhere / "inbox").mkdir()
+    shutil.rmtree(root / ".fabric", ignore_errors=True)
+    (root / ".fabric").symlink_to(elsewhere)
+
+    assert (
+        "problem",
+        "~/work/acme/.fabric/tasks",
+        "~/work/acme/.fabric is a symbolic link, which kb task won't follow",
+    ) in rows(doctor(kb, "--fix"), "tasks")

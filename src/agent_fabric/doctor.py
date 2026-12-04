@@ -127,6 +127,11 @@ def _on_path(env: Mapping[str, str]) -> Row:
 def _writable_folder(check: str, folder: Path, env: Mapping[str, str], *, fix: bool) -> Row:
     """A folder agents write from their sandboxes: a workspace's inbox, or its task cards (docs/design.md §4.12)."""
     shown = tilde(folder, env)
+    # kb task follows no link in the tasks folder's place, or in a workspace root's .fabric/ above it, which an
+    # agent can write (§4.12): kb-go's store refuses one, so doctor says so rather than ok.
+    linked = [p for p in (folder.parent, folder) if p.is_symlink() and (p == folder or p.name == ".fabric")]
+    if check == "tasks" and linked:
+        return Row("problem", check, shown, f"{tilde(linked[0], env)} is a symbolic link, which kb task won't follow")
     if not _writable(folder):
         return Row("problem", check, shown, "not writable")
     if folder.is_dir():

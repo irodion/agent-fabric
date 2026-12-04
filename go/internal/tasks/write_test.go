@@ -517,3 +517,16 @@ func TestTheDefaultDataFolderMayBeALink(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAMoveOnACardWhoseFrontMatterEndsTheFileAddsNoBody(t *testing.T) {
+	store := newStore(t)
+	id := add(t, store, "a", "todo")
+	full := read(t, store, id)
+	text := full[:4+strings.Index(full[4:], "---\n")+3] // the front matter alone, ending "---" without a newline
+	must(t, os.WriteFile(filepath.Join(store.Dir, id, "card.md"), []byte(text), 0o644))
+	must(t, store.Move(id, "doing"))
+	entry, _ := store.Get(id)
+	if entry.Card == nil || entry.Card.Description != "" || strings.Count(read(t, store, id), "---\n") != 2 {
+		t.Fatalf("card.md:\n%s", read(t, store, id))
+	}
+}

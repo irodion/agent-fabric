@@ -539,6 +539,9 @@ func (ctx Context) run(call context.Context, args []string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 2 && stderr.Len() > 0 {
+			return "", &Refusal{stderr.String()}
+		}
 		if stderr.Len() > 0 {
 			return "", errors.New(stderr.String())
 		}
