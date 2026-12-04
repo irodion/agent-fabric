@@ -423,21 +423,8 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
     if args.machine or args.project is not None:
         flag = "--machine" if args.machine else "--project"
         raise UsageError(f"drop {flag}: the card is the current folder's workspace's, found by its id")
-    if not re.fullmatch(r"t[0-9a-f]{6}", args.task):  # kb-go's tasks.ValidID, so kb note's words name the fault
-        raise UsageError(f"--task {args.task!r} is no card id: t and 6 hex digits")
-    try:
-        text = (ctx.stdin.read() if args.text == "-" else args.text).strip()
-    except UnicodeDecodeError:  # stdin's bytes, as main reads them
-        raise UsageError("the note isn't UTF-8") from None
-    if not text:
-        raise UsageError("the note is empty; give the text as an argument, or - to read it from stdin")
-    if len(text) > MAX_TEXT:
-        raise UsageError(f"the note is {len(text)} characters; keep it to {MAX_TEXT} characters")
-    agent = (args.agent or "").strip()  # none, blank or not, as detect_agent takes it
-    try:
-        (text + agent).encode()
-    except UnicodeEncodeError:  # a byte that isn't, kept by Python as a surrogate: kb-go's stdin can't carry it
-        raise UsageError("the note or its --agent isn't UTF-8") from None
+    # The id, the text's length and its UTF-8 are kb-go's to refuse, as for any comment
+    text, agent = _note_text(args, ctx), (args.agent or "").strip()  # a blank --agent is none, as for a note
     # --agent=, so a value starting with - stays its value; the id after --, so it's never an option
     command = ["task", "comment", *([f"--agent={agent}"] if agent else []), "--", args.task, "-"]
     try:
@@ -447,8 +434,8 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
             env=dict(ctx.env),
             cwd=ctx.cwd,
             capture_output=True,
-            encoding="utf-8",  # as checked above, whatever the locale's; kb-go's answer passed on even if it isn't
-            errors="replace",
+            encoding="utf-8",  # whatever the locale's; a byte that isn't goes as it came, for kb-go to refuse
+            errors="surrogateescape",
             check=False,
         )
     except OSError as error:
@@ -459,6 +446,14 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
     if done.returncode < 0:  # a signal ended it, maybe mid-write: say so, as exit 128+n would say nothing
         return Result(1, done.stdout, f"{done.stderr}kb: kb-go was stopped by signal {-done.returncode}\n")
     return Result(done.returncode, done.stdout, done.stderr)
+
+
+def _note_text(args: argparse.Namespace, ctx: Context) -> str:
+    """A note's text as given, or from stdin for -, stripped; stdin that isn't UTF-8 is the command line's fault."""
+    try:
+        return str(ctx.stdin.read() if args.text == "-" else args.text).strip()
+    except UnicodeDecodeError:  # stdin's bytes, as main reads them
+        raise UsageError("the note isn't UTF-8") from None
 
 
 def _kb_go() -> str:
@@ -474,7 +469,7 @@ def _note(args: argparse.Namespace, workspace: Workspace, inbox: Inbox, ctx: Con
     kind = _kind(args, snapshot, inbox)
     if isinstance(kind, Result):
         return kind
-    text = (ctx.stdin.read() if args.text == "-" else args.text).strip()
+    text = _note_text(args, ctx)
     if args.resolve and not text:
         text = "resolved"
     if not text:

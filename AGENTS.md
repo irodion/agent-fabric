@@ -12,8 +12,7 @@ capture, is built too, with Copilot CLI's and Cursor CLI's own readers, the norm
 `kb hook` is in Go too, the Go port's first step (§6). The live panel, `kb panel`, is in Go as well, with rules only:
 its own process and unit, over fabricd's `state.db`, with the turn-end drafts the digester keeps there (§4.8).
 Task cards' `kb task` is in Go, over a workspace's `tasks/`, with `kb doctor` setting the folder up, and makes a card
-from an open loop, which the Python `kb loopcard` reads; `kb note --kind status --task` adds a comment to a card
-through it (§4.12).
+from an open loop, which the Python `kb loopcard` reads (§4.12).
 The rest of the design, including the panel's model bullets and the other `kb` commands, is still a plan (§9 has the
 phases).
 
