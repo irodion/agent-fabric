@@ -17,6 +17,7 @@ import (
 
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
 	"github.com/irodion/agent-fabric/go/internal/notes"
+	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/tasks"
 )
 
@@ -277,9 +278,7 @@ func taskAttach(call context.Context, id, path string, ctx kbmcp.Context) (strin
 	if !tasks.ValidAttachment(name) {
 		return "", &tasks.BadName{Name: name}
 	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(ctx.Cwd, path)
-	}
+	path = paths.Join(ctx.Cwd, path)                                 // `..` kept for the file system, as Resolve keeps it
 	source, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // a FIFO can't hang it
 	if err != nil {
 		return "", err
