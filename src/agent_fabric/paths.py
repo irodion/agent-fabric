@@ -16,6 +16,11 @@ def inbox_dir(env: Mapping[str, str]) -> Path:
     return _data_home(env) / "agent-fabric" / "inbox"
 
 
+def tasks_dir(env: Mapping[str, str]) -> Path:
+    """The default workspace's task cards, beside its inbox (docs/design.md §4.12)."""
+    return _data_home(env) / "agent-fabric" / "tasks"
+
+
 def state_db(env: Mapping[str, str]) -> Path:
     """fabricd's state: the tracker's sessions and changes, later loops and flags (docs/design.md §5)."""
     return _data_home(env) / "agent-fabric" / "state.db"

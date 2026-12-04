@@ -30,6 +30,9 @@ TOOLS = {
 }
 
 
+# The name the board signs its comments with, whoever typed them (docs/design.md §4.12): no agent's.
+PANEL = "panel"
+
 # The agents kb knows no variable of. By their names in `hooks.EVENTS`: their hooks' markers say who is at work.
 KNOWN_BY_MARKER = {"copilot": "Copilot CLI", "cursor": "Cursor CLI"}
 
@@ -50,6 +53,8 @@ def detect_agent(env: Mapping[str, str], flag: str | None, at_work: Callable[[],
     one's finished session is no proof against the other, whose marker may not exist yet."""
     found = _from_env(env)
     claimed = (flag or "").strip()
+    if claimed.lower() == PANEL:
+        raise AgentUnknown(f"{PANEL} signs the board's comments, whoever typed them, so no agent signs as it")
     tool = TOOLS.get(claimed.lower().replace("-", " "))
     if not found and tool not in KNOWN_BY_MARKER.values():
         marked = {KNOWN_BY_MARKER[agent] for agent in at_work() if agent in KNOWN_BY_MARKER}

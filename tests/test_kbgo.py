@@ -137,6 +137,7 @@ def test_kb_paths_names_the_folders_a_page_is_read_in_for_the_current_folders_wo
     assert json.loads(result.stdout) == {
         "pages": [str(data / "local"), str(kb.home / "wiki")],
         "index": str(data / "index.db"),
+        "tasks": str(data / "tasks"),  # beside the inbox (§4.12)
     }
 
 
@@ -154,6 +155,7 @@ def test_kb_paths_in_a_registered_root_names_the_roots_own(kb: Kb) -> None:
     assert data.name.startswith("work-")
     # out of the root's .fabric/, which an agent there can write
     assert (wiki, paths["index"]) == (str(data / "wiki"), str(data / "index.db"))
+    assert paths["tasks"] == str(root / ".fabric" / "tasks")  # beside the root's inbox, which agents there can write
 
 
 def test_kb_paths_with_a_config_it_cant_read_says_so(kb: Kb) -> None:
