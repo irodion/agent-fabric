@@ -19,7 +19,7 @@ import (
 var now = time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 
 // taskKB is a stand-in `kb` for a workspace in a folder of its own: `kb paths` names its tasks folder, `kb sign`
-// signs as its --agent says, else as Codex, and `kb loop show` gives its loops L7 (open), L2 (closed) and L4
+// signs as its --agent says, else as Codex, and `kb loopcard` gives its loops L7 (open), L2 (closed) and L4
 // (dismissed); `kb sign --agent panel`, `kb paths --project=elsewhere` and any other loop fail as the real ones do. The current folder is a folder outside git in the same home.
 func taskKB(t *testing.T) (kbmcp.Context, string) {
 	t.Helper()
@@ -33,7 +33,7 @@ if [ "$1" = paths ]; then
   if [ -n "$2" ]; then project=', "project": {"session": "s", "page": "p", "note": "n"}'; fi
   echo '{"pages": ["` + home + `/wiki"], "index": "` + home + `/index.db", "tasks": "` + tasks + `"'"$project"'}'; exit
 fi
-if [ "$1 $2" = "loop show" ]; then
+if [ "$1 $2" = "loopcard --" ]; then
   case "$3" in
     7|L7) echo '{"id": 7, "project": "github.com/acme/app", "rule": "failing-test", "subject": "tests/test_parse.py", "status": "open"}';;
     2|L2) echo '{"id": 2, "project": "github.com/acme/app", "rule": "failing-test", "subject": "b.py", "status": "closed"}';;
@@ -138,6 +138,8 @@ func TestKbTaskAddFromALoopRefusesAClosedOrNoLoopAndATitle(t *testing.T) {
 		"dismissed":          {[]string{"--from-loop", "L4"}, "loop L4 is dismissed"},
 		"no such loop":       {[]string{"--from-loop", "9"}, "no loop 9 in this workspace"}, // kb's own words
 		"an empty id":        {[]string{"--from-loop="}, "--from-loop"},
+		"an id like a flag":  {[]string{"--from-loop=-h"}, "no loop -h in this workspace"}, // not kb's help
+		"kb's words as id":   {[]string{"--from-loop", "invalid choice"}, "no loop invalid choice"},
 		"with a title":       {[]string{"--from-loop", "7", "--title", "T"}, "drop --title"},
 		"with a blank title": {[]string{"--from-loop", "7", "--title", " "}, "drop --title"},
 		"with a project":     {[]string{"--from-loop", "7", "--project", "."}, "drop --title"},
@@ -150,10 +152,10 @@ func TestKbTaskAddFromALoopRefusesAClosedOrNoLoopAndATitle(t *testing.T) {
 	}
 }
 
-func TestKbTaskAddFromALoopNamesAnOlderKbWithoutLoopShow(t *testing.T) {
+func TestKbTaskAddFromALoopNamesAnOlderKbWithoutLoopcard(t *testing.T) {
 	ctx, _ := taskKB(t)
 	old := `#!/bin/sh
-if [ "$1" = loop ]; then echo "kb: error: argument action: invalid choice: 'show' (choose from close)" >&2; exit 2; fi
+if [ "$1" = loopcard ]; then echo "kb: error: argument command: invalid choice: 'loopcard'" >&2; exit 2; fi
 exec ` + ctx.KB + ` "$@"
 `
 	wrapper := filepath.Join(filepath.Dir(ctx.KB), "kb-old")

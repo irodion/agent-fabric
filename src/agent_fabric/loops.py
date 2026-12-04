@@ -168,7 +168,7 @@ class Loops:
         return done.rowcount == 1
 
     def one(self, loop_id: int, workspace: str) -> dict[str, object] | None:
-        """A loop of the workspace, as `kb loop show` gives it for a card (docs/design.md §4.12); None without one."""
+        """A loop of the workspace, as `kb loopcard` gives it for a card (docs/design.md §4.12); None without one."""
         row = self._db.execute(
             "SELECT id, project, rule, subject, status FROM loops WHERE id = ? AND workspace = ?",
             (loop_id, workspace),

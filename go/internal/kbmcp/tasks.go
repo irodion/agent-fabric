@@ -51,16 +51,16 @@ type Loop struct {
 }
 
 // FromLoop is the current folder's workspace's task cards, and its open loop with this id as `kb loops` prints it,
-// which `kb loop show` gives, as state.db's loops have one reader until fabricd's port (§6). Another workspace's
+// which `kb loopcard` gives, as state.db's loops have one reader until fabricd's port (§6). Another workspace's
 // loop, a closed or dismissed one, or none is a Refusal.
 func (ctx Context) FromLoop(call context.Context, id string) (tasks.Store, Loop, error) {
 	store, err := ctx.Store(call)
 	if err != nil {
 		return tasks.Store{}, Loop{}, err
 	}
-	out, err := ctx.run(call, []string{"loop", "show", id})
-	if err != nil && strings.Contains(err.Error(), "invalid choice") { // argparse's words: a kb without loop show
-		return tasks.Store{}, Loop{}, fmt.Errorf("%s has no loop show, as a kb older than this kb-go: run "+
+	out, err := ctx.run(call, []string{"loopcard", "--", id})                      // an id starting with - is no option
+	if err != nil && strings.Contains(err.Error(), "invalid choice: 'loopcard'") { // argparse's: a kb without it
+		return tasks.Store{}, Loop{}, fmt.Errorf("%s has no loopcard, as a kb older than this kb-go: run "+
 			"scripts/install.sh again: %w", ctx.KB, err)
 	}
 	if err != nil {
@@ -68,7 +68,7 @@ func (ctx Context) FromLoop(call context.Context, id string) (tasks.Store, Loop,
 	}
 	var loop Loop
 	if err := json.Unmarshal([]byte(out), &loop); err != nil || loop.ID < 1 || loop.Rule == "" {
-		return tasks.Store{}, Loop{}, fmt.Errorf("%s loop show gave %q; if that kb is older than this kb-go, run "+
+		return tasks.Store{}, Loop{}, fmt.Errorf("%s loopcard gave %q; if that kb is older than this kb-go, run "+
 			"scripts/install.sh again", ctx.KB, out)
 	}
 	if loop.Status != "open" {
