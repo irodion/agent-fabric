@@ -182,11 +182,10 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 	if !utf8.ValidString(title + folder + assignee + agent + fromLoop + strings.Join(refs, "")) {
 		return "", usagef("an option's value isn't UTF-8")
 	}
-	title = strings.TrimSpace(title)
 	switch {
-	case fromLoop != "" && (title != "" || folder != "" || machine):
+	case fromLoop != "" && (title != "" || folder != "" || machine): // given at all, blank or not
 		return "", usagef("--from-loop takes its title and project from the loop: drop --title, --project and --machine")
-	case fromLoop == "" && title == "":
+	case fromLoop == "" && strings.TrimSpace(title) == "":
 		return "", usagef("--title is needed")
 	case machine && folder != "":
 		return "", usagef("--project and --machine: give one")
@@ -209,9 +208,13 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 		return "", err
 	}
 	if card.Loop == nil {
-		card.Title = title
+		card.Title = strings.TrimSpace(title)
 	}
-	card.Refs = append(card.Refs, refs...)
+	for _, ref := range refs {
+		if card.Loop == nil || ref != "loop:"+*card.Loop { // the loop's own ref, given again, once is enough
+			card.Refs = append(card.Refs, ref)
+		}
+	}
 	if card.Agent, err = ctx.Sign(call, agent); err != nil {
 		return "", err
 	}
@@ -239,17 +242,19 @@ func newCard(call context.Context, ctx kbmcp.Context, fromLoop, folder string, m
 	tasks.Store, tasks.Card, error,
 ) {
 	if fromLoop != "" {
-		id, err := strconv.Atoi(fromLoop)
-		if err != nil || id < 1 || strconv.Itoa(id) != fromLoop {
-			return tasks.Store{}, tasks.Card{}, usagef("--from-loop %s: a loop's id is a number, as kb loops shows it",
+		digits := strings.TrimPrefix(fromLoop, "L") // as kb loops prints it, and kb loop close takes it
+		id, err := strconv.Atoi(digits)
+		if err != nil || id < 1 || strconv.Itoa(id) != digits {
+			return tasks.Store{}, tasks.Card{}, usagef("--from-loop %s: a loop's id, as kb loops shows it, such as L3",
 				fromLoop)
 		}
 		store, loop, err := ctx.FromLoop(call, id)
 		if err != nil {
 			return tasks.Store{}, tasks.Card{}, err
 		}
-		return store, tasks.Card{Title: loop.Rule + ": " + loop.Subject, Project: loop.Project, Loop: &fromLoop,
-			Refs: []string{"loop:" + fromLoop}}, nil
+		key := strconv.Itoa(loop.ID)
+		return store, tasks.Card{Title: loop.Rule + ": " + loop.Subject, Project: loop.Project, Loop: &key,
+			Refs: []string{"loop:" + key}}, nil
 	}
 	if folder != "" {
 		if info, err := os.Stat(ctx.Resolve(folder)); err != nil || !info.IsDir() {

@@ -72,11 +72,17 @@ func (ctx Context) FromLoop(call context.Context, id int) (tasks.Store, Loop, er
 	if err != nil {
 		return tasks.Store{}, Loop{}, err
 	}
-	none := &Refusal{fmt.Sprintf("no loop %d in this workspace: kb loops --all lists them", id)}
+	none := &Refusal{fmt.Sprintf("no loop L%d in this workspace: kb loops --all lists them", id)}
 	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
 		return tasks.Store{}, Loop{}, none // fabricd hasn't run: no loop yet
 	}
-	db, err := sql.Open("sqlite", paths.SQLiteFile(file)+"?mode=ro&_pragma=busy_timeout(5000)")
+	// As loops.open_state reads it: with no -wal beside it, no writer has it open, and a read-only open would have to
+	// make the -shm file that a sandbox, which can't write the folder, refuses; so it's read as immutable.
+	mode := "mode=ro"
+	if _, err := os.Stat(file + "-wal"); errors.Is(err, fs.ErrNotExist) {
+		mode = "immutable=1"
+	}
+	db, err := sql.Open("sqlite", paths.SQLiteFile(file)+"?"+mode+"&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return tasks.Store{}, Loop{}, err
 	}
@@ -90,7 +96,7 @@ func (ctx Context) FromLoop(call context.Context, id int) (tasks.Store, Loop, er
 	case err != nil:
 		return tasks.Store{}, Loop{}, fmt.Errorf("can't read the loops in %s: %w", file, err)
 	case status != "open":
-		return tasks.Store{}, Loop{}, &Refusal{fmt.Sprintf("loop %d is %s: a card is made from an open loop", id, status)}
+		return tasks.Store{}, Loop{}, &Refusal{fmt.Sprintf("loop L%d is %s: a card is made from an open loop", id, status)}
 	}
 	return store, loop, nil
 }
