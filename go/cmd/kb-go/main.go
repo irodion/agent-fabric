@@ -45,7 +45,8 @@ func main() {
 			kb = onPath
 		}
 	}
-	os.Exit(cli.Run(os.Args[1:], kbmcp.Context{KB: kb, Cwd: cwd}, os.Stdout, os.Stderr))
+	ctx := kbmcp.Context{KB: kb, Cwd: cwd, Env: environment(), Stdin: os.Stdin}
+	os.Exit(cli.Run(os.Args[1:], ctx, os.Stdout, os.Stderr))
 }
 
 // environment is the process's environment, as the commands that take one read it.

@@ -15,18 +15,22 @@ import (
 )
 
 // commands are the commands kb-go serves, as the Python kb's GO_COMMANDS names them.
-var commands = []string{"mcp", "show", "search", "sessions", "catchup", "reindex"}
+var commands = []string{"mcp", "show", "search", "sessions", "catchup", "reindex", "task"}
 
 const usage = `usage: kb mcp
        kb show <path>    a page's path in the workspace, as wiki/projects/... or raw/sessions/...
        kb search <words> [--kind session|page|note] [--project ID] [--since DAY|AGE] [-- <words>]
        kb sessions [--project ID|FOLDER | --all-projects] [--file PATH] [--failing-tests] [--since DAY|AGE]
        kb catchup [--project ID|FOLDER]
-       kb reindex`
+       kb reindex
+       kb task <add|move|comment|attach|list|show> ...    kb task --help for its own`
 
 // Run runs one command and gives its exit code: 1 where it fails, 2 for a command line kb-go doesn't take. `kb mcp`
 // serves on the process's stdin and stdout; the other commands print what the MCP tool of the same job answers.
 func Run(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
+	if len(args) >= 1 && args[0] == "task" {
+		return runTask(args[1:], ctx, stdout, stderr)
+	}
 	if len(args) == 2 && slices.Contains(commands, args[0]) && (args[1] == "-h" || args[1] == "--help") {
 		fmt.Fprintln(stdout, usage)
 		return 0
@@ -132,7 +136,7 @@ func options(args []string, values map[string]*string, flags map[string]*bool) (
 		if arg == "--" {
 			return append(words, args[i+1:]...), false, nil
 		}
-		if !strings.HasPrefix(arg, "-") {
+		if !strings.HasPrefix(arg, "-") || arg == "-" { // - alone is stdin, a word
 			words = append(words, arg)
 			continue
 		}

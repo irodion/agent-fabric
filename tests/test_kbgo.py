@@ -109,7 +109,7 @@ def test_kb_started_as_dot_slash_kb_runs_the_kb_go_beside_it(tmp_path: Path) -> 
 def test_kbs_help_names_the_commands_kb_go_serves(tmp_path: Path) -> None:
     done = subprocess.run([*KB, "--help"], capture_output=True, text=True, check=False, env={"HOME": str(tmp_path)})
     assert done.returncode == 0
-    for command in ("mcp", "show", "search", "sessions", "catchup", "reindex"):
+    for command in ("mcp", "show", "search", "sessions", "catchup", "reindex", "task"):
         assert command in done.stdout
     assert "paths" not in done.stdout  # kb-go's, not the user's
 
