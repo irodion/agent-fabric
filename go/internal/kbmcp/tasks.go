@@ -2,9 +2,11 @@ package kbmcp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/notes"
 	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/tasks"
+	_ "modernc.org/sqlite" // registers the "sqlite" driver, for state.db's loops
 )
 
 // The headers task cards are read under: agents write them (docs/design.md §4.12, §7).
@@ -42,6 +45,54 @@ func (ctx Context) Store(call context.Context) (tasks.Store, error) {
 		return tasks.Store{}, err
 	}
 	return ctx.store(found)
+}
+
+// Loop is an open loop a card is made from (docs/design.md §4.12): what the card takes from it.
+type Loop struct {
+	ID                     int
+	Project, Rule, Subject string
+}
+
+// FromLoop is the current folder's workspace's task cards, and its open loop with this id, read from fabricd's
+// state.db without writing to it. Another workspace's loop, a closed or dismissed one, or none is a Refusal.
+func (ctx Context) FromLoop(call context.Context, id int) (tasks.Store, Loop, error) {
+	found, err := ctx.workspace(call, "")
+	if err != nil {
+		return tasks.Store{}, Loop{}, err
+	}
+	store, err := ctx.store(found)
+	if err != nil {
+		return tasks.Store{}, Loop{}, err
+	}
+	if found.Key == nil {
+		return tasks.Store{}, Loop{}, fmt.Errorf("%s paths names no workspace, as a kb older than this kb-go: run "+
+			"scripts/install.sh again", ctx.KB)
+	}
+	file, err := paths.StateDB(ctx.Env)
+	if err != nil {
+		return tasks.Store{}, Loop{}, err
+	}
+	none := &Refusal{fmt.Sprintf("no loop %d in this workspace: kb loops --all lists them", id)}
+	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
+		return tasks.Store{}, Loop{}, none // fabricd hasn't run: no loop yet
+	}
+	db, err := sql.Open("sqlite", paths.SQLiteFile(file)+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return tasks.Store{}, Loop{}, err
+	}
+	defer db.Close()
+	loop, status := Loop{ID: id}, ""
+	err = db.QueryRowContext(call, `SELECT project, rule, subject, status FROM loops WHERE id = ? AND workspace = ?`,
+		id, *found.Key).Scan(&loop.Project, &loop.Rule, &loop.Subject, &status)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) || err != nil && strings.Contains(err.Error(), "no such table"):
+		return tasks.Store{}, Loop{}, none
+	case err != nil:
+		return tasks.Store{}, Loop{}, fmt.Errorf("can't read the loops in %s: %w", file, err)
+	case status != "open":
+		return tasks.Store{}, Loop{}, &Refusal{fmt.Sprintf("loop %d is %s: a card is made from an open loop", id, status)}
+	}
+	return store, loop, nil
 }
 
 func (ctx Context) store(found workspace) (tasks.Store, error) {

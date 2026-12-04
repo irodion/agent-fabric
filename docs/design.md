@@ -1739,6 +1739,11 @@ Reproduced with --count 50.
   file opened. A hard link whose other name was removed has one link again, so kb can't tell it from the card's own
   file and takes it as one: only the agent's path reaches it now. Each case the reviews named is a test in
   `go/internal/tasks`.
+- **Built** (2026-12-04): `kb task add --from-loop <id>`. kb-go reads the loop from `state.db` read-only, where its
+  `workspace` is the one `kb paths` now names (a root, or `''` for the default), so a loop of another workspace is
+  refused as one that doesn't exist, and so is a closed or dismissed loop. The title is `<rule>: <subject>`, the
+  description, `--ref`, `--assignee` and `--agent` are as for any card, and `--title`, `--project` and `--machine`
+  are refused beside it. A loop may have more than one card: nothing marks it yet, which the panel's mark will.
 
 ## 5. Processes, ports, locations
 
@@ -1964,7 +1969,9 @@ and replaces the Python one.
 `tasks/` to the write lists; a card made from a loop; status notes as comments, with the skill's change; the
 panel's `/tasks` page; `list_tasks` and `get_task`. The design came first (2026-12-03). The first is built
 (2026-12-04): the card store and `kb task` in kb-go, which asks the Python `kb` for the tasks folder (`kb paths`) and
-a write's signature (`kb sign`), as §6 has a Go command do, and `kb doctor`'s `tasks` rows and write lists.
+a write's signature (`kb sign`), as §6 has a Go command do, and `kb doctor`'s `tasks` rows and write lists. The
+second is built too (2026-12-04): `kb task add --from-loop`, without the panel's mark on a loop that has a card,
+which comes with the board.
 
 **Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too (§11);
 the comparison with the `local` backend, then nightly on it (§10); `kb prune` and `kb retro`.

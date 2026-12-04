@@ -2,9 +2,13 @@
 comment carries (`kb sign`), and the name a board's comment keeps for itself."""
 
 import json
+import subprocess
 from pathlib import Path
 
 from conftest import Kb
+from test_digester import PROJECT, SKIPPED_TEST, Lab, a_repo, an_env
+from test_digester import loops as listed_loops
+from test_tracker import SECOND, T0, turn
 
 CLAUDE = {"AI_AGENT": "claude-code_2-1-316_agent", "CLAUDE_CODE_SESSION_ID": "5b1e2c3d-0000-4000-8000-000000000001"}
 
@@ -61,3 +65,33 @@ def test_panel_is_no_agents_name(kb: Kb) -> None:
         assert (result.exit_code, result.stdout) == (2, ""), argv
         assert "panel" in result.stderr
     assert not (kb.home / ".local" / "share" / "agent-fabric" / "inbox").exists()
+
+
+def test_a_card_from_a_loop_the_digester_opened(tmp_path: Path, kb_go: Path) -> None:
+    """kb-go reads the loop as fabricd's digester wrote it, in the workspace `kb paths` names (§4.12): the two
+    agree on how state.db names a workspace."""
+    env = an_env(tmp_path)
+    lab = Lab(tmp_path, env, a_repo(tmp_path, env))
+    turn(lab.source, "s1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (lab.repo / "tests").mkdir()
+    (lab.repo / "tests" / "test_retry.py").write_text(SKIPPED_TEST)
+    lab.step(T0 + 10 * SECOND)
+    assert listed_loops(lab)[0].startswith("L1  open  test-disabled")
+    env = {**lab.env, **CLAUDE}
+
+    done = subprocess.run(
+        [str(kb_go), "task", "add", "--from-loop", "1"],
+        cwd=lab.repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    text = Path(done.stdout.split()[1]).read_text()
+    assert 'title: "test-disabled: tests/test_retry.py::@pytest.mark.skip(reason=\\"flaky\\")"\n' in text
+    assert f'project: "{PROJECT}"\n' in text
+    assert 'refs: ["loop:1"]\nloop: "1"\n' in text
+    assert listed_loops(lab)[0].startswith("L1  open  test-disabled")  # the loop as it was
