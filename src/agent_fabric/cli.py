@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sqlite3
+import subprocess
 import sys
 import typing
 from collections.abc import Mapping
@@ -81,6 +82,7 @@ def run_in(argv: list[str], ctx: Context) -> Result:
         "--project", metavar="FOLDER", help="the folder of the repo the note is about, if not the current one"
     )
     about.add_argument("--machine", action="store_true", help="the note holds on this machine, in every project")
+    note_cmd.add_argument("--task", metavar="ID", help="a status note: a comment on this task card, not a note")
     note_cmd.add_argument("text", nargs="?", default="")
     inbox_cmd = commands.add_parser("inbox")
     inbox_cmd.add_argument("--kind", choices=KINDS)
@@ -241,6 +243,8 @@ def _notes_command(args: argparse.Namespace, ctx: Context) -> Result:
         return run(args, workspace, ctx)
     if close_or_card := by_id.get(args.command):
         return close_or_card(args.id, workspace, ctx)
+    if args.command == "note" and args.task is not None:
+        return _note_on_task(args, ctx)
     inbox = Inbox(workspace.inbox(ctx.env))
     return _note(args, workspace, inbox, ctx) if args.command == "note" else _inbox(args, workspace, inbox, ctx)
 
@@ -405,6 +409,49 @@ def _kind(args: argparse.Namespace, snapshot: Snapshot, inbox: Inbox) -> str | R
     if snapshot.find(args.resolve) is None and target.project != MACHINE:  # its other copies: _resolve_machine
         raise UsageError(f"{args.resolve} is already filed on the wiki; write what's true now as a new note")
     return target.kind
+
+
+def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
+    """`kb note --kind status --task <id>`: a comment on the current folder's workspace's card instead of a note, by
+    kb-go's one writer of cards, `kb task comment`, signed as the note would be (docs/design.md §4.12)."""
+    if args.resolve is not None:
+        raise UsageError("drop --resolve: a comment on a card stays as written; resolve a note without --task")
+    if args.kind != "status":
+        raise UsageError("--task takes --kind status, a task's progress: every other kind stays a note")
+    if args.ref:
+        raise UsageError("drop --ref: a comment on a card has no refs; name the evidence in the text")
+    if args.machine or args.project is not None:
+        flag = "--machine" if args.machine else "--project"
+        raise UsageError(f"drop {flag}: the card is the current folder's workspace's, found by its id")
+    text = (ctx.stdin.read() if args.text == "-" else args.text).strip()
+    if not text:
+        raise UsageError("the note is empty; give the text as an argument, or - to read it from stdin")
+    if len(text) > MAX_TEXT:
+        raise UsageError(f"the note is {len(text)} characters; keep it to {MAX_TEXT} characters")
+    command = ["task", "comment", *(["--agent", args.agent] if args.agent is not None else []), "--", args.task, "-"]
+    try:
+        done = subprocess.run(  # the text on stdin, after --, so neither can be taken for an option
+            [_kb_go(), *command],
+            input=text,
+            env=dict(ctx.env),
+            cwd=ctx.cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        why = error.strerror or error
+        return Result(
+            1, "", f"kb: kb note --task runs kb-go, which can't be run ({why}): run scripts/install.sh again\n"
+        )
+    return Result(done.returncode, done.stdout, done.stderr)
+
+
+def _kb_go() -> str:
+    """The `kb-go` scripts/install.sh put beside this `kb`, else the one on PATH. Beside it only where kb was started
+    by a path: a bare name (`python -c`'s `-c`) would look in the current folder."""
+    beside = os.path.join(os.path.dirname(sys.argv[0]), "kb-go")  # not Path, which drops ./ and so names PATH's
+    return beside if os.sep in sys.argv[0] and os.access(beside, os.X_OK) else "kb-go"
 
 
 def _note(args: argparse.Namespace, workspace: Workspace, inbox: Inbox, ctx: Context) -> Result:
@@ -682,9 +729,8 @@ def _hand_to_go(argv: list[str]) -> typing.NoReturn:
     scripts/install.sh put beside this `kb`, else one on PATH. Beside it only where kb was started by a path: a bare
     name (`python -c`'s `-c`) would look in the current folder. `kb hook` runs here from the entries an earlier
     `kb doctor --fix` wrote, until the next one writes `kb-go hook`."""
-    beside = os.path.join(os.path.dirname(sys.argv[0]), "kb-go")  # not Path, which drops ./ and so names PATH's
     try:
-        os.execvp(beside if os.sep in sys.argv[0] and os.access(beside, os.X_OK) else "kb-go", ["kb-go", *argv])
+        os.execvp(_kb_go(), ["kb-go", *argv])
     except OSError as error:
         if argv[0] == "hook":  # an agent's hook never fails: kb doctor names the missing kb-go (docs/design.md §4.10)
             sys.exit(0)

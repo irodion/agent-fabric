@@ -21,7 +21,7 @@ To set it up, follow [Install](#install), on your own or with an agent guiding y
 | The observer's rules and open loops: `kb loops`, `kb loop close` (§4.8) | Built, 2026-11-30 |
 | The live panel, `kb panel`, with rules, carried-over loops and turn-end drafts (§4.8) | Built, 2026-12-01 |
 | `kb mcp`, with its twins `kb show`, `kb search`, `kb sessions`, `kb catchup`, `kb reindex` (§4.9) | Built, 2026-11-27 |
-| Task cards: `kb task`, a markdown file per card with a status line for its lane, and a board in the panel (§4.12) | `kb task`, `kb doctor`'s setup and `kb task add --from-loop` built, 2026-12-04; the rest designed |
+| Task cards: `kb task`, a markdown file per card with a status line for its lane, and a board in the panel (§4.12) | `kb task`, `kb doctor`'s setup, `kb task add --from-loop` and `kb note --task` built, 2026-12-04; the rest designed |
 | The panel's model bullets, digests into `kb ingest`, `--backend local`, `kb prune`, `kb retro` | Planned, phase 2 (§9) |
 | IDE agents (Cursor IDE, VS Code Copilot Chat) | Planned, phase 3 (§9) |
 
