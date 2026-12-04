@@ -425,27 +425,27 @@ def _note_on_task(args: argparse.Namespace, ctx: Context) -> Result:
         raise UsageError(f"drop {flag}: the card is the current folder's workspace's, found by its id")
     # The id, the text's length and its UTF-8 are kb-go's to refuse, as for any comment
     text, agent = _note_text(args, ctx), (args.agent or "").strip()  # a blank --agent is none, as for a note
+    try:  # in UTF-8 whatever the locale's; a byte that isn't goes as it came, for kb-go to refuse
+        given = text.encode("utf-8", "surrogateescape")
+        (agent + args.task).encode("utf-8", "surrogateescape")  # as the command line will carry them
+    except UnicodeEncodeError:  # a surrogate no byte stands for: only from a caller in this process
+        raise UsageError("the note, its --agent or its --task isn't UTF-8") from None
     # --agent=, so a value starting with - stays its value; the id after --, so it's never an option
     command = ["task", "comment", *([f"--agent={agent}"] if agent else []), "--", args.task, "-"]
     try:
         done = subprocess.run(
-            [_kb_go(), *command],
-            input=text,
-            env=dict(ctx.env),
-            cwd=ctx.cwd,
-            capture_output=True,
-            encoding="utf-8",  # whatever the locale's; a byte that isn't goes as it came, for kb-go to refuse
-            errors="surrogateescape",
-            check=False,
+            [_kb_go(), *command], input=given, env=dict(ctx.env), cwd=ctx.cwd, capture_output=True, check=False
         )
     except OSError as error:
         why = error.strerror or error
         return Result(
             1, "", f"kb: kb note --task runs kb-go, which can't be run ({why}): run scripts/install.sh again\n"
         )
+    # passed on as text kb's own stdout and stderr can write: a byte that isn't UTF-8 is replaced
+    out, err = (stream.decode("utf-8", "replace") for stream in (done.stdout, done.stderr))
     if done.returncode < 0:  # a signal ended it, maybe mid-write: say so, as exit 128+n would say nothing
-        return Result(1, done.stdout, f"{done.stderr}kb: kb-go was stopped by signal {-done.returncode}\n")
-    return Result(done.returncode, done.stdout, done.stderr)
+        return Result(1, out, f"{err}kb: kb-go was stopped by signal {-done.returncode}\n")
+    return Result(done.returncode, out, err)
 
 
 def _note_text(args: argparse.Namespace, ctx: Context) -> str:

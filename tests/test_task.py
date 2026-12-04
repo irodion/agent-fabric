@@ -132,6 +132,20 @@ def test_what_any_comment_cant_be_kb_go_refuses_for_a_note_on_a_task(kb: Kb) -> 
     assert not (kb.home / ".local" / "share" / "agent-fabric").exists()
 
 
+def test_kb_gos_answer_is_passed_on_as_text_kb_can_write_even_where_it_isnt_utf8(kb: Kb, tmp_path: Path) -> None:
+    """kb-go's answer reaches kb's own stdout and stderr, which main writes as UTF-8: a byte that isn't is replaced,
+    not kept to crash that write after the comment is on the card."""
+    stand_in = tmp_path / "bin" / "kb-go"
+    stand_in.parent.mkdir()
+    stand_in.write_bytes(b"#!/bin/sh\nprintf 'out \\377\\n'; printf 'err \\377\\n' >&2\n")
+    stand_in.chmod(0o755)
+    kb.env.update({**CLAUDE, "PATH": f"{stand_in.parent}{os.pathsep}{os.environ['PATH']}"})
+    result = kb("note", "--kind", "status", "--task", "t1a2b3c", "Parser fixed.")
+    assert (result.exit_code, result.stdout, result.stderr) == (0, "out �\n", "err �\n")
+    lone = kb("note", "--kind", "status", "--task", "t1a2b3c", "bad\ud800")  # no byte's escape: in-process only
+    assert (lone.exit_code, "isn't UTF-8" in lone.stderr) == (2, True), lone
+
+
 def test_a_status_note_on_stdin_that_isnt_utf8_is_refused(kb: Kb) -> None:
     """As main gives kb its stdin: a text stream over bytes, which a byte that isn't UTF-8 fails to decode."""
     stdin = io.TextIOWrapper(io.BytesIO(b"bad\xff"), encoding="utf-8")

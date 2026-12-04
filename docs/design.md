@@ -1753,7 +1753,9 @@ Reproduced with --count 50.
   in the text), and `--machine` or `--project` (the card is the current folder's workspace's, found by its id).
   Then it runs kb-go's `kb task comment [--agent=A] -- <id> -` with the text on stdin and passes its answer on as it
   is, so cards keep one writer, which checks the id, the length and UTF-8 and signs through `kb sign`, as for any
-  comment. A process, not an exec, so `kb note` stays testable in-process. The comment's time is kb-go's clock. The
+  comment; its refusals name `kb task comment` and show its usage. Only stdin that doesn't decode is `kb note`'s
+  to refuse, as for any note, and an `--agent` a comment's heading can't take (a `·`) is kb-go's, with exit 1. A
+  process, not an exec, so `kb note` stays testable in-process. The comment's time is kb-go's clock. The
   skill sends a task's progress to its card when the work has one, else to the repo's task list as before; it
   doesn't tell agents to make cards.
 
