@@ -1103,7 +1103,8 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb sessions [--file F] [--failing-tests] [--since]` | `list_sessions(...)` | structured session rows |
 | `kb show <path\|session[#ordinal]>` | `get_page(path)` | full digest or wiki page; with `#ordinal`, that message's full output from agentsview |
 | `kb loops [--all]` | `open_loops(project?)` | loops with evidence |
-| `kb loop close <id>` | — | (CLI only; agents can't close loops) || `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
+| `kb loop close <id>` | — | (CLI only; agents can't close loops) |
+| `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
 | `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (the CLI built, the tools planned, §4.12) |
 | `kb task add\|move\|comment\|attach …` | — | the card's id and its file, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, built, §4.12) |
@@ -1742,9 +1743,10 @@ Reproduced with --count 50.
   the Python `kb loopcard <id>` for the loop, as it runs `kb loops` (§4.9), so `state.db` keeps one reader until
   fabricd's port (§6): it prints the current folder's workspace's loop as JSON, read-only, and exits 2 on another
   workspace's or none. Its text is raw, for the card, which is read under an untrusted header, so like `kb sign` it
-  is kb-go's, with no help, and no `kb loop` choice. A closed or dismissed loop is refused too. The title is `<rule>: <subject>`, the
-  description, `--ref`, `--assignee` and `--agent` are as for any card, and `--title`, `--project` and `--machine`
-  are refused beside it. A loop may have more than one card: nothing marks it yet, which the panel's mark will.
+  is kb-go's, with no help, and no `kb loop` choice. A closed or dismissed loop is refused too. The title is
+  `<rule>: <subject>`, the description, `--ref`, `--assignee` and `--agent` are as for any card, and `--title`,
+  `--project` and `--machine` are refused beside it. A ref the card already holds, such as the loop's own, isn't
+  written again, on any card. A loop may have more than one card: nothing marks it yet, which the panel's mark will.
 
 ## 5. Processes, ports, locations
 
