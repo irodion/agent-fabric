@@ -124,15 +124,18 @@ def _on_path(env: Mapping[str, str]) -> Row:
     return Row("ok", "kb", shown, "on PATH")
 
 
+def _linked(tasks: Path) -> Path | None:
+    """The link in a tasks folder's place, or in a workspace root's .fabric/ above it, which an agent can write
+    (§4.12): kb-go's store follows neither, so doctor neither says ok to one nor puts it on a write list, where an
+    agent could write through it. os.path.islink, as Path.is_symlink can raise before 3.14 where lstat fails."""
+    return next((p for p in (tasks.parent, tasks) if (p == tasks or p.name == ".fabric") and os.path.islink(p)), None)
+
+
 def _writable_folder(check: str, folder: Path, env: Mapping[str, str], *, fix: bool) -> Row:
     """A folder agents write from their sandboxes: a workspace's inbox, or its task cards (docs/design.md §4.12)."""
     shown = tilde(folder, env)
-    # kb task follows no link in the tasks folder's place, or in a workspace root's .fabric/ above it, which an
-    # agent can write (§4.12): kb-go's store refuses one, so doctor says so rather than ok.
-    # os.path.islink, not Path.is_symlink, which can raise before 3.14 where lstat fails
-    linked = [p for p in (folder.parent, folder) if (p == folder or p.name == ".fabric") and os.path.islink(p)]
-    if check == "tasks" and linked:
-        return Row("problem", check, shown, f"{tilde(linked[0], env)} is a symbolic link, which kb task won't follow")
+    if check == "tasks" and (link := _linked(folder)):
+        return Row("problem", check, shown, f"{tilde(link, env)} is a symbolic link, which kb task won't follow")
     if not _writable(folder):
         return Row("problem", check, shown, "not writable")
     if folder.is_dir():
@@ -377,7 +380,10 @@ def doctor(
     broken = set()
     for installed, check, settings in sandboxes:
         if installed:
-            folders = [folder for workspace in workspaces for folder in (workspace.inbox(env), workspace.tasks(env))]
+            folders = []
+            for workspace in workspaces:
+                tasks = workspace.tasks(env)
+                folders += [workspace.inbox(env), *([] if _linked(tasks) else [tasks])]
             rows.append(row := check(settings, folders, env, fix=fix))
             if row.status == "problem":
                 broken.add(settings)

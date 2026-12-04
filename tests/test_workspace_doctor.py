@@ -462,8 +462,10 @@ def test_a_roots_wiki_in_kbs_data_that_is_a_link_is_a_problem_and_isnt_followed(
 
 
 def test_a_link_in_place_of_a_roots_fabric_folder_is_a_problem_for_tasks(kb: Kb, tmp_path: Path) -> None:
-    """kb task follows no link below a workspace root (§4.12), so doctor doesn't say ok to one either."""
+    """kb task follows no link below a workspace root (§4.12), so doctor doesn't say ok to one either, nor put the
+    folder on a sandbox's write list, where an agent could write through the link."""
     root = a_root(kb, "work", "acme")
+    uses_claude_code(kb)
     elsewhere = tmp_path / "elsewhere"
     (elsewhere / "tasks").mkdir(parents=True)
     (elsewhere / "inbox").mkdir()
@@ -475,3 +477,5 @@ def test_a_link_in_place_of_a_roots_fabric_folder_is_a_problem_for_tasks(kb: Kb,
         "~/work/acme/.fabric/tasks",
         "~/work/acme/.fabric is a symbolic link, which kb task won't follow",
     ) in rows(doctor(kb, "--fix"), "tasks")
+    allow = json.loads((kb.home / ".claude" / "settings.json").read_text())["sandbox"]["filesystem"]["allowWrite"]
+    assert "~/work/acme/.fabric/tasks" not in allow

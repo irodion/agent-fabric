@@ -27,7 +27,7 @@ func taskKB(t *testing.T) (kbmcp.Context, string) {
 	tasks := filepath.Join(home, "tasks")
 	body := `#!/bin/sh
 if [ "$1" = paths ]; then
-  if [ "$2" = --project=elsewhere ]; then echo "kb: --project elsewhere: that folder is in another workspace" >&2; exit 2; fi
+  case "$2" in --project=*elsewhere) echo "kb: --project elsewhere: that folder is in another workspace" >&2; exit 2;; esac
   project=''
   if [ -n "$2" ]; then project=', "project": {"session": "s", "page": "p", "note": "n"}'; fi
   echo '{"pages": ["` + home + `/wiki"], "index": "` + home + `/index.db", "tasks": "` + tasks + `"'"$project"'}'; exit
@@ -335,10 +335,28 @@ func TestAListLineCarriesNoControlCharacterFromACard(t *testing.T) {
 	file := filepath.Join(cards, id, "card.md")
 	text, err := os.ReadFile(file)
 	must(t, err)
-	must(t, os.WriteFile(file, []byte(strings.Replace(string(text), `"A card"`, `"x\u001b[2J\u0085y"`, 1)), 0o644))
+	bidi := "\\u" + "202e"                      // written apart, so that no bidi override is in this file
+	title := `"x\u001b[2J\u0085y` + bidi + `z"` // an escape, a C1 line break and a bidi override, as JSON
+	must(t, os.WriteFile(file, []byte(strings.Replace(string(text), `"A card"`, title, 1)), 0o644))
 	got := task(ctx, "", "list", "--all-projects")
-	if strings.ContainsAny(got.stdout, "\x1b\u0085") || !strings.Contains(got.stdout, "x [2J y") {
+	override := string(rune(0x202e))
+	if strings.ContainsAny(got.stdout, "\x1b\u0085"+override) || !strings.Contains(got.stdout, `x\x1b[2J\x85y`+bidi+`z`) {
 		t.Fatalf("list: %q", got.stdout)
+	}
+}
+
+func TestListAndAddTakeAFolderUnderTheHomeAndRefuseAnotherWorkspaces(t *testing.T) {
+	ctx, _ := taskKB(t)
+	home := ctx.Env["HOME"]
+	must(t, os.MkdirAll(filepath.Join(home, "code", "elsewhere"), 0o755))
+	if got := task(ctx, "", "add", "--title", "T", "--project", "~/code/demo"); got.code != 0 {
+		t.Fatalf("add ~: %+v", got)
+	}
+	if got := task(ctx, "", "list", "--project", "~/code/demo"); got.code != 0 || !strings.Contains(got.stdout, "· T ·") {
+		t.Fatalf("list ~: %+v", got)
+	}
+	if got := task(ctx, "", "list", "--project", "../elsewhere"); got.code != 2 || !strings.Contains(got.stderr, "another workspace") {
+		t.Fatalf("list elsewhere: %+v", got)
 	}
 }
 
