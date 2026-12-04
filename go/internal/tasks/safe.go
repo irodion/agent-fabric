@@ -28,9 +28,10 @@ func (e *Refused) Error() string { return "refused: " + e.Reason }
 const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
 // root opens the workspace's tasks folder. An agent can write it, and at a workspace root the .fabric/ above it
-// too, so neither may be a link; the folder above those two is the user's, and is opened as it is.
+// too, so neither may be a link; any other folder above is the user's, such as the default workspace's data
+// folder, and is opened as it is.
 func (s Store) root() (*os.File, error) {
-	parent, err := s.step(filepath.Dir(s.Dir))
+	parent, err := s.open(filepath.Dir(s.Dir))
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +39,7 @@ func (s Store) root() (*os.File, error) {
 	return s.stepAt(parent, filepath.Base(s.Dir))
 }
 
-// step opens the folder that holds the tasks folder, through the user's own folder above it.
+// step opens a workspace root's .fabric/, through the root.
 func (s Store) step(parent string) (*os.File, error) {
 	top, err := os.Open(filepath.Dir(parent))
 	if err != nil {
@@ -85,9 +86,9 @@ func (s Store) Make() error {
 	return err
 }
 
-// open opens the tasks folder's parent or the one above it, as root does.
+// open opens the tasks folder's parent or the one above it: a workspace root's .fabric/ never through a link.
 func (s Store) open(folder string) (*os.File, error) {
-	if folder == filepath.Dir(s.Dir) {
+	if folder == filepath.Dir(s.Dir) && filepath.Base(folder) == ".fabric" {
 		return s.step(folder)
 	}
 	return os.Open(folder)

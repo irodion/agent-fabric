@@ -165,6 +165,9 @@ func unreadable(format string, args ...any) error {
 // Parse reads a card, checked field by field, since any agent can write it; id is its folder's name.
 func Parse(id, text string) (Card, error) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if strings.HasSuffix(text, "\n---") { // front matter that ends the file, its last newline dropped
+		text += "\n"
+	}
 	split := strings.SplitN(text, "---\n", 3)
 	if len(split) != 3 || split[0] != "" {
 		return Card{}, unreadable("no front matter")
