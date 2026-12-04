@@ -1644,7 +1644,7 @@ Reproduced with --count 50.
   card read back is checked field by field, as a note is. Its folder's name must be its id. A card that fails the
   check, in a folder whose name is an id, isn't dropped: it shows in the `unsorted` lane and in `kb task list` by
   that id alone, marked unreadable, so a hand edit that breaks the JSON doesn't hide it. A filtered list includes
-  it too, and so does a card the link rule refuses (below). It's mended by hand: no writer, `kb note --task`
+  it too, and so does a card refused as below, with its reason. It's mended by hand: no writer, `kb note --task`
   included, moves it, comments on it or attaches to it, and the board offers none of those for it. Other folders in
   `tasks/` aren't kb's and are passed over. `kb task add` writes the `## Comments` heading when it creates the
   card, and the first line that is exactly that heading ends the description. A heading in the description or a
@@ -1659,10 +1659,12 @@ Reproduced with --count 50.
 - **Writes.** Moving a card rewrites its `status` line and nothing else. A comment adds `### <UTC time, as created's>
   · <author>` and its text at the end. Both write a new file and rename it over the old one, so a reader sees the old
   card or the new one, never half a comment, and both take the card's lock, so a move can't drop a comment written
-  at the same moment. The new file and the lock are dotfiles, so neither counts as an attachment (below). `kb` writes nothing else in a card. A person may edit one by hand, and kb reads whatever is there,
-  but a hand edit takes no lock: a move or comment at the same moment can lose the edit, or the edit can lose it.
-  That's accepted, since a card is edited by hand rarely and the loss is visible. A move is one line in a diff. The writer lives in kb-go, so the panel and the CLI share one: `kb task`, and `kb note --task`
-  below, hand their writes to it as the commands in §6 do.
+  at the same moment. The new file and the lock are dotfiles, so neither counts as an attachment (below). `kb`
+  writes nothing else in a card. A person may edit one by hand, and kb reads whatever is there, but a hand edit takes
+  no lock: a move or comment at the same moment can lose the edit, or the edit can lose it. That's accepted, since a
+  card is edited by hand rarely and the loss is visible. A move is one line in a diff. The writer lives in kb-go, so
+  the panel and the CLI share one: `kb task`, and `kb note --task` below, hand their writes to it as the commands in
+  §6 do.
 - **Commands.** `kb task add --title T [--project F | --machine] [--ref R]… [--assignee A] [-]` (the description
   comes on stdin) creates a folder exclusively, drawing a new id on a clash, as a note does. `kb task move <id>
   <status>` takes only a lane's name. `kb task comment <id> ["text" | -]` is signed as a note is (§4.10). `kb task
@@ -1693,25 +1695,18 @@ Reproduced with --count 50.
   refused if the card has changed since, so a page left open can't undo a newer move or skip a newer comment.
   The board comes with the panel's unit, which runs once a workspace allows a project (§5). A machine that only
   keeps notes and cards has no board, and uses `kb task list`. That's accepted for now.
-- **Links.** Every read and write of `tasks/` by kb (`kb task`, `kb note --task`, the MCP tools, the board and the
-  backup) goes by a path with no symbolic link along it, `tasks/` and the card's folder included, opened so that a
-  swap can't redirect it, as the rules read a checkout's files (§7). Every one of them also refuses a `card.md` or
-  attachment with more than one hard link, checked with `fstat` on the file it opened, so a rename between the check
-  and the open can't slip one past (decided 2026-12-04). A hard link stays live, so an agent able to link a file it
-  can't read would otherwise have kb show it, and every later version of it, to the agent, the board's devices or
-  a backup. Snapshot tools link each snapshot to the one before, not to `tasks/`, so this doesn't touch the cards.
-  A card refused this way shows by its id, marked unreadable, as one that fails the field check does: no writer
-  touches it, and the backup doesn't copy it, though it copies every other card, broken ones included. A refused
-  attachment isn't listed, served or backed up. An agent can write `tasks/`, while the board, the MCP server, the
-  backup and the user's own `kb` run outside its sandbox: this keeps them from reading or writing a path the
-  sandbox hides from the agent.
-- **The writer's own files.** Its new file gets a random dotfile name, created exclusively, never opened over a
-  name already there, and a clash draws another. Its lock is an `flock` on the card's `.lock`, opened by the link
-  rule, so the kernel releases it if the writer dies. A new file a crash leaves behind is a dotfile, which readers
-  pass over.
+- **Every file is the agent's** (decided 2026-12-04). An agent can write `tasks/`, while the board, the MCP server,
+  the backup and the user's own `kb` run outside its sandbox. So kb treats every file under `tasks/` as an agent
+  controls it, as the rules treat a checkout's files (§7). It follows no link to a file the agent couldn't reach
+  itself, symbolic or hard. It opens only regular files, without blocking, and its own lock and new files can't be
+  used to hang or redirect a write. A file it refuses is never read, written, served or backed up. A refused card
+  still shows by its id with the reason it was refused, and the backup says what it left out. The exact checks belong
+  to the implementation, where each case the reviews of this section named is a test: a symbolic or hard link, an
+  inode whose original name was replaced, a dedup tool's links, a FIFO or a held lock, a swap between check and
+  open, and a temp file a crash left behind.
 - **Attachments.** An attachment is a plain file directly in its card's folder, with a name that passes the check:
   a plain name, no dotfile, not `card.md`. `kb task attach` refuses a file whose name fails it, with exit 2. The
-  board serves only an attachment that passes it and the link rule above, always with
+  board serves only an attachment that passes it and the rule above, always with
   `X-Content-Type-Options: nosniff`.
   It shows one inline only as PNG, JPEG, GIF or WebP, and only when its first bytes match that type. Anything else, SVG included, is sent with `Content-Disposition:
   attachment`, never rendered as a page. A prototype board over synthetic cards checked the format and these rules in
@@ -1737,7 +1732,7 @@ Reproduced with --count 50.
 | `llama-panel.service` | `llama-server` with E4B | 127.0.0.1:8091 |
 | `fabric-ingest@<workspace>.timer` | `kb ingest --workspace <workspace>` daily at 03:00, one instance per workspace (`default`, or the root's escaped path, which the unit passes back as the root), each on its own backend: `codex` by default, another agent's CLI, or later `local` (which starts a llama-server on 8092), §4.7. One unit per workspace keeps their locks, failures and last runs apart, so a locked or failing workspace hides nothing about the others, and `kb doctor` reads each from systemd. The run's gate decides whether there's work and a run adds to the branch waiting for review, so a daily run costs no more than a weekly one and review stays weekly. `Persistent=true`, so a machine asleep at 03:00 runs it on waking. `kb doctor --fix` writes a workspace's instance once a project is allowed there, with a `PATH` of the folders of the tools ingest runs, the workspace's backend's CLI and node, since a unit gets none of a shell's (codex lives under nvm), and the shell's `XDG_*_HOME` and the backends' home variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), and removes the instance of a workspace that's gone. It replaces the `fabric-ingest.timer` and `.service` of v0.6 with the `default` instance, which starts disabled or masked if the old timer was. That `PATH` depends on the shell, so a unit counts as current while its own still finds the tools. While systemd runs the timer, `kb doctor` looks for the tools on that saved `PATH`, not the shell's: the timer's row names a tool it lost, and the ingest row checks the shell's `PATH` for a workspace whose timer is off, masked or gone, where `kb ingest` runs from a shell, and for one whose unit can't run (its kb or service gone, a tool lost, systemd not answering). So a shell without nvm, such as a non-interactive ssh, reports no missing codex while the unit finds it, and only a lost tool makes the unit stale there (2026-11-27). The unit keeps the Node it was written with: removing that Node version (an LTS upgrade that drops the old one) breaks each run until `kb doctor --fix` writes the unit again from a shell whose `PATH` finds the new codex. A run that finds another holding ingest's lock exits 75, which the unit counts as a success, and a timer the user disabled or masked stays off, even when `--fix` rewrites its units. `kb doctor` asks systemd whether it's on and running and how its last run went, which needs no marker: a reboot forgets a failure, and the next failed run shows it again | — |
 | `fabric-prune@<workspace>.timer` | `kb prune --workspace <workspace>` weekly, one instance per workspace as for ingest, which writes only when a page meets its trigger (§4.7; `kb lint` runs in `kb ingest`, before its gate) | — |
-| `fabric-backup.timer` | daily SQLite backup of agentsview archive and `state.db`, and of every workspace's inbox, its task cards (§4.12, following no symbolic link and skipping a hard-linked file) and a `git bundle` of its wiki, which has no remote | — |
+| `fabric-backup.timer` | daily SQLite backup of agentsview archive and `state.db`, and of every workspace's inbox, its task cards (§4.12, by its rule for agent-controlled files, saying what it left out) and a `git bundle` of its wiki, which has no remote | — |
 
 | Path | Contents | In git |
 |---|---|---|
@@ -1826,13 +1821,13 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
 - Task cards (§4.12) are untrusted in the same way as notes: agents write them, from inside their sandboxes, and can
   write a card's file directly, past `kb`'s signatures and escaping. `kb` gives their text to an agent only through
   `kb task list`, `kb task show` and kb-go's read-only tools, under the untrusted header between markers drawn new
-  for each answer, though an agent can also read the folder itself. Every kb reader of `tasks/` follows no symbolic
-  link and refuses a file with more than one hard link (§4.12). So, like a note's, a card's text reaches the model of the agent that reads it, and that model's vendor, with
-  no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. The panel shows card
-  text escaped, as plain text, and serves an attachment only as a plain file in its card's own folder, with a
-  name that passes §4.12's check (no dotfile, not `card.md`), by a path with no symbolic link along it and with one
-  hard link only (§4.12), with `nosniff`: inline only as PNG, JPEG, GIF or WebP whose first bytes match, and anything else, SVG included, as a
-  download. A card is kept in its workspace, not in a repo.
+  for each answer, though an agent can also read the folder itself. kb treats every file under `tasks/` as the
+  agent's, following no link to a file the agent couldn't reach itself (§4.12). So, like a note's, a card's text
+  reaches the model of the agent that reads it, and that model's vendor, with no gitleaks pass, while ingest's model
+  doesn't read cards and the wiki doesn't take them. The panel shows card text escaped, as plain text, and serves an
+  attachment only if it passes §4.12's checks (its name, and that rule), with `nosniff`: inline only as PNG, JPEG,
+  GIF or WebP whose first bytes match, and anything else, SVG included, as a download. A card is kept in its
+  workspace, not in a repo.
 - Agent notes (§4.10) can carry a prompt injection from whatever the agent read. They are labelled untrusted, never
   injected into prompts (the start hook gives only their count and the project id), and reach the wiki only through
   reviewed ingest. A note filed with `--machine` is listed in every project's sessions, so text written in one
@@ -2058,9 +2053,9 @@ its lane, comments appended and attachments beside it. They are kept per workspa
 they're about. An open loop can be made into a card, and a `status` note about a task becomes a comment on its card
 (§4.12).
 
-Decided 2026-12-04: every reader and writer of task cards, the board and the backup included, refuses a card or
-attachment with more than one hard link, as it refuses one reached through a symbolic link: a planted hard link
-stays live, and snapshot backups don't link `tasks/` itself (§4.12).
+Decided 2026-12-04: kb treats every file under a workspace's `tasks/` as an agent controls it, and follows no link,
+symbolic or hard, to a file the agent couldn't reach itself. The design states that rule, and the implementation's
+tests hold the cases that review rounds named, as the rounds kept finding more of them in the design's text (§4.12).
 
 Open (2026-12-03), for task cards (§4.12):
 
