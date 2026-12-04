@@ -156,26 +156,40 @@ func TestKbTaskAddFromALoopRefusesAnotherWorkspacesAClosedOrNoLoopAndATitle(t *t
 	loopsDB(t, ctx,
 		[]any{1, "/work/other", "github.com/acme/app", "failing-test", "a.py", "open"},
 		[]any{2, "", "github.com/acme/app", "failing-test", "b.py", "closed"},
-		[]any{3, "", "github.com/acme/app", "failing-test", "c.py", "open"})
-	for name, args := range map[string][]string{
-		"another workspace's": {"--from-loop", "1"},
-		"closed":              {"--from-loop", "2"},
-		"no such loop":        {"--from-loop", "9"},
-		"not a loop's id":     {"--from-loop", "x"},
-		"with a title":        {"--from-loop", "3", "--title", "T"},
-		"with a blank title":  {"--from-loop", "3", "--title", " "},
-		"with a project":      {"--from-loop", "3", "--project", "."},
-		"for the machine":     {"--from-loop", "3", "--machine"},
+		[]any{3, "", "github.com/acme/app", "failing-test", "c.py", "open"},
+		[]any{4, "", "github.com/acme/app", "failing-test", "d.py", "dismissed"})
+	for name, c := range map[string]struct {
+		args []string
+		why  string
+	}{
+		"another workspace's": {[]string{"--from-loop", "1"}, "no loop L1 in this workspace"},
+		"closed":              {[]string{"--from-loop", "2"}, "loop L2 is closed"},
+		"dismissed":           {[]string{"--from-loop", "L4"}, "loop L4 is dismissed"},
+		"no such loop":        {[]string{"--from-loop", "9"}, "no loop L9 in this workspace"},
+		"not a loop's id":     {[]string{"--from-loop", "x"}, "a loop's id"},
+		"a signed id":         {[]string{"--from-loop", "+3"}, "a loop's id"},
+		"an empty id":         {[]string{"--from-loop="}, "--from-loop"},
+		"with a title":        {[]string{"--from-loop", "3", "--title", "T"}, "drop --title"},
+		"with a blank title":  {[]string{"--from-loop", "3", "--title", " "}, "drop --title"},
+		"with a project":      {[]string{"--from-loop", "3", "--project", "."}, "drop --title"},
+		"for the machine":     {[]string{"--from-loop", "3", "--machine"}, "drop --title"},
 	} {
-		if got := task(ctx, "", append([]string{"add"}, args...)...); got.code != 2 || got.stdout != "" {
+		got := task(ctx, "", append([]string{"add"}, c.args...)...)
+		if got.code != 2 || got.stdout != "" || !strings.Contains(got.stderr, c.why) {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+	if id := addCard(t, ctx, "--from-loop", "L03"); task(ctx, "", "show", id).code != 0 { // as kb loop close reads it
+		t.Fatalf("L03")
 	}
 }
 
 func TestKbTaskAddFromALoopReadsAnIdleStateDBInAFolderItCantWriteAndTakesKbLoopsForm(t *testing.T) {
 	// fabricd keeps state.db in WAL mode; idle, with no -wal beside it, a read-only open would have to make the -shm
 	// file a sandbox can't, so the folder here is one nobody can write
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a folder whatever its mode")
+	}
 	ctx, _ := taskKB(t)
 	loopsDB(t, ctx, []any{3, "", "github.com/acme/app", "debt-marker", "retry.py::# TODO", "open"})
 	file, err := paths.StateDB(ctx.Env)
