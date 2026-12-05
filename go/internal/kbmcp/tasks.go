@@ -3,12 +3,12 @@ package kbmcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/irodion/agent-fabric/go/internal/gitinfo"
 	"github.com/irodion/agent-fabric/go/internal/notes"
@@ -24,10 +24,16 @@ const (
 		"It ends at </%s>."
 )
 
-// TasksArgs are `kb task list`'s filters, as `list_tasks` will take them.
+// TasksArgs are list_tasks' arguments, `kb task list`'s filters.
 type TasksArgs struct {
-	Project, Status string
-	AllProjects     bool
+	Project     string `json:"project,omitempty" jsonschema:"a project id, a folder, or machine; the server's folder's project by default, whose cards come with the machine's"`
+	Status      string `json:"status,omitempty" jsonschema:"only cards in this lane: backlog, todo, doing, review, done, or unsorted"`
+	AllProjects bool   `json:"all_projects,omitempty" jsonschema:"every project's cards in this workspace"`
+}
+
+// TaskArgs are get_task's arguments, `kb task show`'s.
+type TaskArgs struct {
+	ID string `json:"id" jsonschema:"the card's id, as list_tasks gives it: t and 6 hex digits"`
 }
 
 // Refusal is what the Python kb refused with exit 2: the command line's fault, as kb-go's own usage errors are.
@@ -137,13 +143,13 @@ func (ctx Context) Sign(call context.Context, agent string) (map[string]string, 
 	return signature, nil
 }
 
-// CheckTasks says what's wrong with the filters, the command line's fault.
+// CheckTasks says what's wrong with the filters, the caller's fault, in words for the command line and the tool.
 func (ctx Context) CheckTasks(args TasksArgs) error {
 	if args.Project != "" && args.AllProjects {
-		return errors.New("--project and --all-projects: give one")
+		return errProjectAndAll
 	}
 	if args.Status != "" && args.Status != tasks.Unsorted && !slices.Contains(tasks.Lanes, args.Status) {
-		return fmt.Errorf("--status %q: a lane, %s, or %s", args.Status, strings.Join(tasks.Lanes, ", "),
+		return fmt.Errorf("status %q: a lane, %s, or %s", args.Status, strings.Join(tasks.Lanes, ", "),
 			tasks.Unsorted)
 	}
 	return nil
@@ -159,8 +165,9 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 	var store tasks.Store
 	var project string
 	var err error
-	if folder := ctx.Resolve(args.Project); args.Project != "" && isDir(folder) {
-		// a folder, as kb note's --project: its project, which must be in this workspace, as kb paths checks
+	if folder := ctx.Resolve(args.Project); args.Project != "" && args.Project != notes.Machine && isDir(folder) {
+		// a folder, as kb note's --project: its project, which must be in this workspace, as kb paths checks; but
+		// machine is the machine's, as kb inbox reads it first
 		store, project, err = ctx.For(call, folder)
 	} else {
 		store, err = ctx.Store(call)
@@ -201,7 +208,7 @@ func isDir(path string) bool {
 }
 
 // Task is one card, its file as read and its attachments' names, under its header; a card kb can't read or refuses
-// by its id with why.
+// by its id with why. Its text is shown line by line, as kb inbox shows a note's (§7).
 func (ctx Context) Task(call context.Context, id string) (string, error) {
 	store, err := ctx.Store(call)
 	if err != nil {
@@ -214,7 +221,7 @@ func (ctx Context) Task(call context.Context, id string) (string, error) {
 	if entry.Card == nil {
 		return untrusted(taskHeader, "kb-task", entry.ID+" · "+oneLine(entry.Problem)+"\n"), nil
 	}
-	text := entry.Text
+	text := byLine(entry.Text)
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
@@ -237,11 +244,14 @@ func (ctx Context) Task(call context.Context, id string) (string, error) {
 
 // oneLine keeps a value an agent wrote on its line of a list, as shown.py's shown does: every character that acts
 // instead of showing (Unicode's Cc, Cf, Zl and Zp), such as a terminal's escape or a bidi override that could
-// reorder the line, is written as an escape.
+// reorder the line, is written as an escape, and so is a byte that isn't UTF-8, which a card's body may hold, as a
+// replacement character would hide it.
 func oneLine(text string) string {
 	var b strings.Builder
-	for _, r := range text {
+	for i, r := range text {
 		switch {
+		case r == utf8.RuneError && !strings.HasPrefix(text[i:], string(utf8.RuneError)): // a bad byte, not U+FFFD
+			fmt.Fprintf(&b, `\x%02x`, text[i])
 		case r == '\t' || !unseen(r):
 			b.WriteRune(r)
 		case r <= 0xff:
@@ -253,6 +263,16 @@ func oneLine(text string) string {
 		}
 	}
 	return b.String()
+}
+
+// byLine is text shown line by line, as shown.py's shown(text, lines=True): each line as oneLine writes it, and the
+// line breaks kept.
+func byLine(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = oneLine(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // unseen is shown.py's UNSEEN: a rune of a category that acts rather than shows.
