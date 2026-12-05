@@ -335,6 +335,7 @@ def test_a_panel_listens_on_each_address_its_config_lists(lab: Lab, kb_go: Path)
         ('[panel]\nlisten = ["127.0.0.1:0", 8091]\n', "[panel] listen"),
         ('[panel]\nlisten = ["127.0.0.1:8090", "127.0.0.1:8090"]\n', "[panel] listen"),
         ('[panel]\nlisten = ["[::1]:8090", "[0::1]:08090"]\n', "[panel] listen"),  # one socket, written two ways
+        ('[panel]\nlisten = ["127.0.0.1:8090", "[::ffff:127.0.0.1]:8090"]\n', "[panel] listen"),  # IPv4, mapped
         ('[panel]\nhosts = "devbox"\n', "[panel] hosts"),
         ("[panel\n", "config.toml"),
     ],

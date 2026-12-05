@@ -1771,8 +1771,9 @@ Reproduced with --count 50.
   version of the card's text the page read, compared under the card's lock, and one refused for it goes back to the
   card as it is now, saying so. A comment from the page is held to `kb task comment`'s checks, which the store now
   makes for both, and a line break counts once however the browser sent it. The page's policy lets it load its own
-  images. No other site's page may frame the board, where a tap could move a card, nor load an attachment; the
-  sessions page can still be framed, for VS Code's Simple Browser. The sessions page gains a link to the board and, on each loop, a link to each card made from it, read in
+  images, and no other site's page may load an attachment. The board can be framed, as the sessions page can, so
+  that it opens in VS Code's Simple Browser and Cursor's browser tab: a page that frames it could have a tap move a
+  card or add a comment, a risk taken for them (§7). The sessions page gains a link to the board and, on each loop, a link to each card made from it, read in
   the loop's own workspace; nothing else on it changes. `[panel] listen` takes a list for a tablet (§4.8).
 
 ## 5. Processes, ports, locations
@@ -1855,7 +1856,8 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   its address, such as a tailnet's other devices, reads the sessions' loops, flags and drafts, and can dismiss a
   loop. With the board (§4.12, built 2026-12-05), they also read every workspace's task cards and their attachments,
   and can move a card and comment on it. It answers only to the names its config gives, which stops another site's page, rebound to its address,
-  from reading it or posting a dismiss (§4.8).
+  from reading it or posting a dismiss (§4.8). It can be framed, for an editor's browser pane, so a site open in the
+  same browser could frame it and have a tap dismiss a loop, move a card or add a comment (decided 2026-12-05).
 - Redaction before write, gitleaks gate, pre-commit backstop (§4.5). The wiki repo is not treated as secret-safe.
 - Allow list: only listed projects are published (§4.5).
 - Workspaces keep work apart (§4.11): a note reaches only its workspace's inbox, `kb inbox`, ingest and wiki, except a

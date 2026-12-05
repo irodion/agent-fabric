@@ -241,6 +241,10 @@ func boardRoutes(mux *http.ServeMux, store Store) {
 		id := r.PathValue("id")
 		text, err := tasks.CommentText(r.PostFormValue("text"))
 		if errors.Is(err, tasks.ErrEmpty) { // only space, which the page's own `required` lets through
+			if _, err := cards.Get(id); err != nil { // back to the card only where there is one
+				unserved(w, err, http.StatusConflict)
+				return
+			}
 			http.Redirect(w, r, pageURL(key, "", id, "empty"), http.StatusSeeOther)
 			return
 		}

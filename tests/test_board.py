@@ -244,13 +244,14 @@ def test_an_attachment_shows_inline_only_as_an_image_whose_first_bytes_match_its
     assert "img-src 'self'" in httpx.get(f"{panel.origin}/tasks").headers["Content-Security-Policy"]
 
 
-def test_no_other_page_can_frame_the_board_where_a_tap_could_move_a_card(panel: Panel) -> None:
-    """The sessions page still can be, as VS Code's Simple Browser shows a page in a frame (§4.8)."""
-    shown = httpx.get(f"{panel.origin}/tasks")
+def test_the_board_can_be_framed_as_the_sessions_page_can(panel: Panel) -> None:
+    """VS Code's Simple Browser and Cursor's browser tab show a page in a frame; a page that frames the board could
+    have a tap move a card, a risk taken for them (§4.12)."""
+    for url in (f"{panel.origin}/tasks", panel.url):
+        shown = httpx.get(url)
 
-    assert "frame-ancestors 'self'" in shown.headers["Content-Security-Policy"]
-    assert shown.headers["X-Frame-Options"] == "SAMEORIGIN"
-    assert "frame-ancestors" not in httpx.get(panel.url).headers["Content-Security-Policy"]
+        assert "frame-ancestors" not in shown.headers["Content-Security-Policy"], url
+        assert "X-Frame-Options" not in shown.headers, url
 
 
 def test_an_attachment_kb_refuses_or_doesnt_have_isnt_served(
@@ -330,7 +331,8 @@ def test_the_board_refuses_a_workspace_lane_or_card_it_doesnt_have(
         assert post(panel, f"/tasks/{card}/move", data).status_code == status, data
     for missing in ("t000000", "zzz"):  # none of that id, and no id at all
         assert post(panel, f"/tasks/{missing}/move", {"status": "done", "version": shown}).status_code == 404
-        assert post(panel, f"/tasks/{missing}/comment", {"text": "x"}).status_code == 404
+        for text in ("x", " "):  # a blank one too, which goes back to a card that is there
+            assert post(panel, f"/tasks/{missing}/comment", {"text": text}).status_code == 404, text
     assert lane_of(lab, kb_go, lab.repo, card) == "backlog"
 
 

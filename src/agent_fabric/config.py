@@ -295,9 +295,13 @@ def _an_address(listen: str) -> bool:
 
 
 def _socket(listen: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]:
-    """The socket an address `_an_address` takes names, however it's written."""
+    """The socket an address `_an_address` takes names, however it's written: an IPv4 address mapped into IPv6 is
+    the IPv4 one, as kb-go panel takes it."""
     host, _, port = listen.rpartition(":")
-    return ipaddress.ip_address(host.removeprefix("[").removesuffix("]")), int(port)
+    ip = ipaddress.ip_address(host.removeprefix("[").removesuffix("]"))
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        return ip.ipv4_mapped, int(port)
+    return ip, int(port)
 
 
 def _fabricd_table(config: Config, name: str) -> dict[str, object]:

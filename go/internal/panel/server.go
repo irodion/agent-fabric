@@ -149,17 +149,13 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Only its own script and style, so that an agent's text the page shows can never run (§7), and its own
-		// images, the board's attachments. The sessions page sets no frame-ancestors, as VS Code's Simple Browser
-		// shows a page in a frame; the board does, as a page that frames it could have a tap move a card, and its
-		// attachments load on its own pages alone (§4.12).
-		policy := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-			"form-action 'self'; base-uri 'none'"
-		if r.URL.Path == "/tasks" || strings.HasPrefix(r.URL.Path, "/tasks/") {
-			policy += "; frame-ancestors 'self'"
-			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		// images, the board's attachments. Not frame-ancestors: VS Code's Simple Browser and Cursor's browser tab
+		// show a page in a frame, the board's too (§4.12).
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; "+
+			"img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'")
+		if strings.HasPrefix(r.URL.Path, "/tasks/") { // an attachment loads on the panel's own pages alone
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		}
-		w.Header().Set("Content-Security-Policy", policy)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Not no-referrer: under it a browser sends `Origin: null` with the page's own dismiss, which is then refused.
 		w.Header().Set("Referrer-Policy", "same-origin")
