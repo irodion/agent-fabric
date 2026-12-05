@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -34,11 +35,13 @@ func TestKbMcpServesItsToolsOverStdio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	readOnly := map[string]bool{}
 	for _, tool := range tools.Tools {
-		names = append(names, tool.Name)
+		readOnly[tool.Name] = tool.Annotations != nil && tool.Annotations.ReadOnlyHint
 	}
-	if !slices.Contains(names, "list_notes") {
-		t.Fatalf("got %v", names)
+	for _, name := range []string{"list_notes", "list_tasks", "get_task"} { // the cards' too (§4.12), read-only
+		if hinted, served := readOnly[name]; !served || !hinted {
+			t.Errorf("%s: served %v, read-only %v, among %v", name, served, hinted, slices.Collect(maps.Keys(readOnly)))
+		}
 	}
 }

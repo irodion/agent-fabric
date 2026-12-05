@@ -24,10 +24,16 @@ const (
 		"It ends at </%s>."
 )
 
-// TasksArgs are `kb task list`'s filters, as `list_tasks` will take them.
+// TasksArgs are list_tasks' arguments, `kb task list`'s filters.
 type TasksArgs struct {
-	Project, Status string
-	AllProjects     bool
+	Project     string `json:"project,omitempty" jsonschema:"a project id, a folder, or machine; the server's folder's project by default, whose cards come with the machine's"`
+	Status      string `json:"status,omitempty" jsonschema:"only cards in this lane: backlog, todo, doing, review, done, or unsorted"`
+	AllProjects bool   `json:"all_projects,omitempty" jsonschema:"every project's cards in this workspace"`
+}
+
+// TaskArgs are get_task's arguments, `kb task show`'s.
+type TaskArgs struct {
+	ID string `json:"id" jsonschema:"the card's id, as list_tasks gives it: t and 6 hex digits"`
 }
 
 // Refusal is what the Python kb refused with exit 2: the command line's fault, as kb-go's own usage errors are.
@@ -137,13 +143,13 @@ func (ctx Context) Sign(call context.Context, agent string) (map[string]string, 
 	return signature, nil
 }
 
-// CheckTasks says what's wrong with the filters, the command line's fault.
+// CheckTasks says what's wrong with the filters, the caller's fault, in words for the command line and the tool.
 func (ctx Context) CheckTasks(args TasksArgs) error {
 	if args.Project != "" && args.AllProjects {
-		return errors.New("--project and --all-projects: give one")
+		return errors.New("a project or all projects, not both")
 	}
 	if args.Status != "" && args.Status != tasks.Unsorted && !slices.Contains(tasks.Lanes, args.Status) {
-		return fmt.Errorf("--status %q: a lane, %s, or %s", args.Status, strings.Join(tasks.Lanes, ", "),
+		return fmt.Errorf("status %q: a lane, %s, or %s", args.Status, strings.Join(tasks.Lanes, ", "),
 			tasks.Unsorted)
 	}
 	return nil
