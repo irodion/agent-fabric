@@ -300,6 +300,26 @@ def test_a_host_listed_in_the_config_is_served(lab: Lab, kb_go: Path) -> None:
     assert "L1  dismissed  test-disabled" in loops(lab)[0]
 
 
+def test_a_panel_listens_on_each_address_its_config_lists(lab: Lab, kb_go: Path) -> None:
+    """Loopback for the machine itself and a tailnet's address for a tablet, both at once (§4.8, 2026-12-05)."""
+    configure(lab, '[panel]\nlisten = ["127.0.0.1:0", "127.0.0.2:0"]\n')
+    process = subprocess.Popen([str(kb_go), "panel"], env=lab.env, stderr=subprocess.PIPE, text=True)
+    assert process.stderr is not None
+    try:
+        urls = [process.stderr.readline().removeprefix("kb panel: serving ").strip() for _ in range(2)]
+
+        assert [url.split(":")[1] for url in urls] == ["//127.0.0.1", "//127.0.0.2"], urls
+        with httpx.Client(trust_env=False) as direct:  # no proxy a sandbox sets, which knows 127.0.0.1 alone as local
+            for url in urls:
+                assert direct.get(url).status_code == 200, url
+            # each address's own names: not the other's address with this one's port
+            other = f"127.0.0.1:{urls[1].rstrip('/').rsplit(':', 1)[1]}"
+            assert direct.get(urls[1], headers={"Host": other}).status_code == 403
+    finally:
+        process.terminate()
+        process.wait(10)
+
+
 @pytest.mark.parametrize(
     ("config", "said"),
     [
@@ -310,6 +330,10 @@ def test_a_host_listed_in_the_config_is_served(lab: Lab, kb_go: Path) -> None:
         ('[panel]\nlisten = "127.0.0.1:+8090"\n', "[panel] listen"),
         ('[panel]\nlisten = "[fe80::1%lo]:8090"\n', "[panel] listen"),
         ("[panel]\nlisten = 8090\n", "[panel] listen"),
+        ("[panel]\nlisten = []\n", "[panel] listen"),
+        ('[panel]\nlisten = ["127.0.0.1:0", "0.0.0.0:0"]\n', "[panel] listen"),
+        ('[panel]\nlisten = ["127.0.0.1:0", 8091]\n', "[panel] listen"),
+        ('[panel]\nlisten = ["127.0.0.1:8090", "127.0.0.1:8090"]\n', "[panel] listen"),
         ('[panel]\nhosts = "devbox"\n', "[panel] hosts"),
         ("[panel\n", "config.toml"),
     ],

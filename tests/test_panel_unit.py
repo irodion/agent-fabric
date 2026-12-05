@@ -97,6 +97,10 @@ def test_a_panel_without_kb_go_says_to_install_it(lab: Lab) -> None:
         ('listen = "127.0.0.1:+8090"', "[panel] listen"),
         ('listen = "[fe80::1%lo]:8090"', "[panel] listen"),
         ("listen = 8090", "[panel] listen"),
+        ("listen = []", "[panel] listen"),
+        ('listen = ["127.0.0.1:8090", "0.0.0.0:8091"]', "[panel] listen"),
+        ('listen = ["127.0.0.1:8090", 8091]', "[panel] listen"),
+        ('listen = ["127.0.0.1:8090", "127.0.0.1:8090"]', "[panel] listen"),
         ('hosts = "devbox"', "[panel] hosts"),
         ('hosts = ["devbox:8090"]', "[panel] hosts"),
     ],
@@ -112,7 +116,13 @@ def test_a_panel_setting_it_would_stop_on_is_a_problem(lab: Lab, table: str, sai
 
 
 @pytest.mark.parametrize(
-    "table", ['listen = "100.64.0.7:8079"', 'listen = "[::1]:8090"', 'hosts = ["devbox.example.ts.net"]']
+    "table",
+    [
+        'listen = "100.64.0.7:8079"',
+        'listen = "[::1]:8090"',
+        'listen = ["127.0.0.1:8090", "100.64.0.7:8079"]',  # loopback and a tailnet's address
+        'hosts = ["devbox.example.ts.net"]',
+    ],
 )
 def test_panel_settings_it_takes_start_it(lab: Lab, table: str) -> None:
     config(lab.kb).write_text(config(lab.kb).read_text() + f"\n[panel]\n{table}\n")

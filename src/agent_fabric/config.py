@@ -248,18 +248,25 @@ class PanelSettings:
     """The panel's settings (`[panel] listen` and `hosts`), which `kb-go panel` reads itself, checked here the same
     way, so that `kb doctor` reports one it would stop on (docs/design.md §4.8)."""
 
-    listen: str = PANEL_LISTEN
+    listen: tuple[str, ...] = (PANEL_LISTEN,)
     hosts: tuple[str, ...] = ()
 
 
 def panel_settings(config: Config) -> PanelSettings:
     """ValueError where one is wrong: a listen address that's a wildcard, which serves every network the machine is
-    on, or a name, which resolves to whatever it resolves to (§7)."""
+    on, or a name, which resolves to whatever it resolves to (§7). `listen` may list several, each once, such as
+    loopback and a tailnet's address (2026-12-05)."""
     table = _fabricd_table(config, "panel")
     listen = table.get("listen", PANEL_LISTEN)
-    if not isinstance(listen, str) or not _an_address(listen):
+    addresses = [listen] if isinstance(listen, str) else listen
+    if (
+        not isinstance(addresses, list)
+        or not addresses
+        or not all(isinstance(address, str) and _an_address(address) for address in addresses)
+        or len(set(addresses)) < len(addresses)
+    ):
         raise ValueError(
-            "[panel] listen is an IP address and a port, not a wildcard or a name, "
+            "[panel] listen is an IP address and a port, or a list of them, each once, not a wildcard or a name, "
             f'as "{PANEL_LISTEN}", not {listen!r}'
         )
     hosts = table.get("hosts", [])
@@ -267,7 +274,7 @@ def panel_settings(config: Config) -> PanelSettings:
         isinstance(host, str) and host and not set(host) & set(":/ \t[]") for host in hosts
     ):
         raise ValueError(f"[panel] hosts is a list of host names without a port, not {hosts!r}")
-    return PanelSettings(listen, tuple(hosts))
+    return PanelSettings(tuple(addresses), tuple(hosts))
 
 
 def _an_address(listen: str) -> bool:
