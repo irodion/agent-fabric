@@ -40,6 +40,12 @@ func InboxDir(env Env) (string, error) {
 	return Join(data, "agent-fabric", "inbox"), err
 }
 
+// TasksDir is the default workspace's task cards (docs/design.md §4.12).
+func TasksDir(env Env) (string, error) {
+	data, err := dataHome(env)
+	return Join(data, "agent-fabric", "tasks"), err
+}
+
 // SQLiteFile is a file as an SQLite URI, `file:` and its path, so that a ?, # or % in a folder's name is no query,
 // fragment or escape: the caller adds its query.
 func SQLiteFile(path string) string {

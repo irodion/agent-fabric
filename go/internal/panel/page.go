@@ -4,11 +4,28 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
+	"io"
+	"os"
 	"time"
 )
 
-//go:embed assets/panel.css assets/panel.js
+//go:embed assets/panel.css assets/panel.js assets/tasks.css
 var assets embed.FS
+
+//go:embed tasks.html
+var boardHTML string
+
+// boardTemplate is the board, design C (docs/design.md §4.12). A card's text is the agent's: plain text, escaped.
+var boardTemplate = template.Must(template.New("board").Funcs(template.FuncMap{
+	"ago": ago, "link": link, "laneLabel": func(lane string) string { return laneLabels[lane] },
+}).Parse(boardHTML))
+
+// render writes a page; a failure halfway is the connection's, so it's only told.
+func render(w io.Writer, page *template.Template, data any) {
+	if err := page.Execute(w, data); err != nil {
+		fmt.Fprintf(os.Stderr, "kb panel: %v\n", err)
+	}
+}
 
 // page is layout C1 (docs/design.md §4.8). Everything on it is plain text, escaped: a session's text is the agent's.
 var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago, "pair": pair}).Parse(`
@@ -29,6 +46,7 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 </div></section>
 <div class="body">
 <nav id="sessions" aria-label="Sessions">
+<a id="to-tasks" href="/tasks">Tasks</a>
 <section id="live"><h2>Live</h2>{{range .Live}}{{template "session" (pair $ .)}}{{else}}<p class="none">No live session.</p>{{end}}</section>
 <section id="finished"><h2>Finished today</h2>{{range .Finished}}{{template "session" (pair $ .)}}{{else}}<p class="none">None.</p>{{end}}</section>
 </nav>

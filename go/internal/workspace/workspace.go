@@ -27,6 +27,37 @@ func (w Workspace) Inbox(env paths.Env) (string, error) {
 	return paths.Join(w.Root, ".fabric", "inbox"), nil
 }
 
+// Tasks is where the workspace keeps its task cards, beside its inbox (docs/design.md §4.12).
+func (w Workspace) Tasks(env paths.Env) (string, error) {
+	if w.Root == "" {
+		return paths.TasksDir(env)
+	}
+	return paths.Join(w.Root, ".fabric", "tasks"), nil
+}
+
+// Every is the default workspace and each `[[workspace]]` root, resolved, once, as Python's every_workspace gives
+// them: a Root is then the key `state.db` names the workspace by. Unlike Roots, a config that can't be read is an
+// error, as a reader of every workspace would otherwise miss some without a word.
+func Every(env paths.Env) ([]Workspace, error) {
+	found, err := roots(env)
+	if err != nil {
+		return nil, err
+	}
+	every := []Workspace{{}}
+	seen := map[string]bool{}
+	for _, root := range found {
+		resolved, err := paths.Resolve(root)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[resolved] {
+			seen[resolved] = true
+			every = append(every, Workspace{Root: resolved})
+		}
+	}
+	return every, nil
+}
+
 // errConfig is a config the Python kb raises ValueError for; the hooks read it as no `[[workspace]]` entries.
 var errConfig = errors.New("kb's config can't be read")
 

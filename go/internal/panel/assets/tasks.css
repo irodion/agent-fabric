@@ -1,0 +1,152 @@
+/* kb panel's board, design C (docs/design.md §4.12): an iPadOS split view. Workspaces and lanes in a sidebar, a
+   lane's cards in a list, the chosen card beside them; in portrait, sidebar and list, and a card full width. Tap
+   only: links and forms, no script. System fonts, as the page loads nothing from elsewhere (§7). */
+:root {
+  --bg: #f2f2f7; --sf: #ffffff; --ink: #1c1c1e; --mu: #6c6c70; --line: #d1d1d6; --acc: #007aff; --on: #ffffff;
+  --pick: #e5efff; --bad: #d70015; --bar: rgba(255, 255, 255, .94); --bar2: rgba(242, 242, 247, .94);
+  --menu: #e3e3e8; --r: 10px;
+  --sans: -apple-system, system-ui, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000; --sf: #1c1c1e; --ink: #f5f5f7; --mu: #98989d; --line: #38383a; --acc: #0a84ff; --pick: #16304f;
+    --bad: #ff453a; --bar: rgba(28, 28, 30, .94); --bar2: rgba(0, 0, 0, .9); --menu: #2c2c2e; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100% }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.35 var(--sans);
+  display: grid; grid-template-columns: 270px 330px minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden;
+}
+a { color: inherit; text-decoration: none }
+:focus-visible { outline: 3px solid var(--acc); outline-offset: 2px }
+h1, h2, p { margin: 0 }
+ul { list-style: none; margin: 0; padding: 0 }
+code, .mono { font: 14px/1.4 var(--mono); overflow-wrap: anywhere }
+#side, #list, #card { overflow-y: auto; min-height: 0; overscroll-behavior: contain }
+
+/* The sidebar: grouped inset lists, as iPadOS Settings draws them. */
+#side { padding: 14px 16px 24px; border-right: 1px solid var(--line) }
+#side h1 { font-size: 30px; font-weight: 700; padding: 10px 4px 6px }
+#side h2, #card h2 { font-size: 13px; font-weight: 400; color: var(--mu); padding: 16px 16px 6px }
+.group { background: var(--sf); border-radius: var(--r); overflow: hidden }
+.group > li + li { border-top: 1px solid var(--line) }
+.group a { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 16px }
+.group .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.group .count { margin-left: auto; color: var(--mu); font-variant-numeric: tabular-nums }
+#workspaces a[aria-current]::after {
+  content: ""; flex: none; width: 6px; height: 12px; margin: -3px 4px 0 2px; border: solid var(--acc);
+  border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+#lanes a.unsorted { color: var(--bad) }
+#lanes a[aria-current] { background: var(--acc); color: var(--on) }
+#lanes a[aria-current] .count { color: var(--on); opacity: .8 }
+
+/* A nav bar: the top of the list and of the card. */
+.bar {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; min-height: 56px;
+  padding: 6px 16px; background: var(--bar); border-bottom: 1px solid var(--line);
+  -webkit-backdrop-filter: saturate(1.8) blur(18px); backdrop-filter: saturate(1.8) blur(18px);
+}
+.bar h2 { font-size: 17px; font-weight: 600 }
+
+/* The list: a lane's cards as cells. */
+#list { background: var(--sf); border-right: 1px solid var(--line) }
+.cells a, .cells .none { display: grid; gap: 2px; min-height: 64px; padding: 11px 16px; border-bottom: 1px solid var(--line) }
+.cells b { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere }
+.cells span { font-size: 14px; color: var(--mu); overflow-wrap: anywhere }
+.cells a[aria-current] { background: var(--pick) }
+.cells .id { font-family: var(--mono); color: var(--bad) }
+.cells .none, .empty { color: var(--mu) }
+.problem { margin: 12px 16px; color: var(--bad) }
+
+/* The card. */
+#card { position: relative; display: flex; flex-direction: column }
+#card .bar { background: var(--bar2) }
+.crumb { color: var(--mu); font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.back { display: none; align-items: center; gap: 6px; min-height: 44px; color: var(--acc); font-size: 17px }
+.back::before {
+  content: ""; width: 10px; height: 10px; border: solid var(--acc); border-width: 0 0 2.5px 2.5px;
+  transform: rotate(45deg);
+}
+.empty { margin: auto; padding: 24px; text-align: center }
+.body { flex: 1; display: grid; gap: 4px; align-content: start; padding: 6px 20px 24px }
+.body h1 { font-size: 24px; line-height: 1.2; font-weight: 700; padding-top: 10px; overflow-wrap: anywhere }
+.about { color: var(--mu); font-size: 14px }
+.box { background: var(--sf); border-radius: var(--r); padding: 12px 16px; overflow-wrap: anywhere }
+.text { white-space: pre-wrap; overflow-wrap: anywhere }
+.box > li + li { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px }
+.who { font-size: 14px; color: var(--mu); margin-bottom: 2px }
+.who b { color: var(--ink); font-weight: 600 }
+.files { padding: 4px 16px }
+.files li { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0 }
+.files li + li { border-top: 1px solid var(--line) }
+.files img { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; background: var(--bg) }
+.files a { color: var(--acc); overflow-wrap: anywhere }
+.files .why { font-size: 14px; color: var(--bad) }
+.said { margin: 12px 20px 0; padding: 12px 16px; border-radius: var(--r); background: var(--sf); border-left: 4px solid var(--bad) }
+
+/* Status: a pull-down button and its menu of lanes, a <details> that needs no script. */
+.status { margin-left: auto; position: relative }
+.status summary {
+  list-style: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px;
+  border-radius: 999px; background: var(--menu); color: var(--acc); font-weight: 600; cursor: pointer;
+}
+.status summary::-webkit-details-marker { display: none }
+.status summary::after {
+  content: ""; width: 7px; height: 7px; border: solid var(--acc); border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.status[open] summary::after { transform: translateY(2px) rotate(-135deg) }
+.status form {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 3; width: 250px; padding: 6px 0;
+  background: var(--sf); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 40px rgba(0, 0, 0, .22);
+}
+.status button {
+  display: flex; align-items: center; width: 100%; min-height: 46px; padding: 0 16px 0 40px; border: 0;
+  background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.status button + button { border-top: 1px solid var(--line) }
+.status button:disabled { color: var(--ink); cursor: default }
+.status button:disabled::before {
+  content: ""; width: 6px; height: 12px; margin: -3px 14px 0 -24px; border: solid var(--ink); border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* The comment bar, kept at the card's foot. */
+.compose {
+  position: sticky; bottom: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px;
+  align-items: end; padding: 10px 16px; background: var(--bar2); border-top: 1px solid var(--line);
+  -webkit-backdrop-filter: saturate(1.8) blur(18px); backdrop-filter: saturate(1.8) blur(18px);
+}
+.compose textarea {
+  min-height: 44px; height: 44px; max-height: 40vh; padding: 10px 16px; border: 1px solid var(--line); border-radius: 22px;
+  background: var(--sf); color: var(--ink); font: 16px/1.35 var(--sans); resize: vertical;
+}
+.compose textarea:focus { height: 120px }
+.compose button {
+  min-height: 44px; padding: 0 20px; border: 0; border-radius: 22px; background: var(--acc); color: var(--on);
+  font: 600 16px var(--sans); cursor: pointer;
+}
+.compose .note { grid-column: 1 / -1; font-size: 12.5px; color: var(--mu); padding-left: 16px }
+
+/* Portrait: sidebar and list; a card opens full width, with a back button to its lane. */
+@media (max-width: 900px) {
+  body { grid-template-columns: 300px minmax(0, 1fr) }
+  #card { display: none }
+  body.with-card { grid-template-columns: minmax(0, 1fr) }
+  body.with-card #side, body.with-card #list { display: none }
+  body.with-card #card { display: flex }
+  body.with-card .back { display: inline-flex }
+  body.with-card .crumb { display: none }
+}
+/* A phone: one column, the sidebar above the list. */
+@media (max-width: 600px) {
+  body { display: block; height: auto; overflow: visible }
+  body:not(.with-card) #side { border-right: 0; padding-bottom: 8px }
+  #list { border-right: 0 }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto } }

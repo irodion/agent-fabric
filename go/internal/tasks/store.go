@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -29,6 +31,7 @@ type Entry struct {
 	Card        *Card
 	Problem     string       // "": none; else "unreadable: …" or "refused: …"
 	Text        string       // the card's file as read, normalized, where it passed the check; only from Get
+	Version     string       // names Text, for a move of the card as it was read (MoveFrom); only from Get
 	Attachments []Attachment // only from Get
 	// AttachmentsProblem is why Attachments may not be all of them: the folder couldn't be listed whole.
 	AttachmentsProblem string
@@ -154,7 +157,7 @@ func (s Store) entry(root *os.File, id string, whole bool) (Entry, error) {
 	}
 	entry.Card = &card
 	if whole {
-		entry.Text = text
+		entry.Text, entry.Version = text, version(text)
 		entry.Attachments, entry.AttachmentsProblem = attachments(folder)
 	}
 	return entry, nil
@@ -260,12 +263,30 @@ func newID() string {
 	return "t" + hex.EncodeToString(b)
 }
 
+// ErrChanged is a move of a card as it was read, which has changed since.
+var ErrChanged = errors.New("the card has changed since it was read")
+
+// version names a card's text, normalized, as a reader and a writer both read it.
+func version(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
 // Move rewrites the card's status line and nothing else.
-func (s Store) Move(id, status string) error {
+func (s Store) Move(id, status string) error { return s.move(id, status, nil) }
+
+// MoveFrom moves the card only where it is still as it was read, by the Version Get gave, and is ErrChanged where
+// not, so that a page left open can't undo a newer move or skip a newer comment (docs/design.md §4.12).
+func (s Store) MoveFrom(id, status, read string) error { return s.move(id, status, &read) }
+
+func (s Store) move(id, status string, read *string) error {
 	if !slices.Contains(Lanes, status) {
 		return fmt.Errorf("%q is no lane: %s", status, strings.Join(Lanes, ", "))
 	}
 	return s.update(id, func(text string) (string, error) {
+		if read != nil && version(text) != *read { // under the card's lock: no write comes between
+			return "", ErrChanged
+		}
 		head, rest, _ := split(text) // the card passed Parse, so it has front matter
 		var lines []string
 		for line := range strings.SplitSeq(strings.TrimSuffix(head, "\n"), "\n") {
@@ -278,14 +299,34 @@ func (s Store) Move(id, status string) error {
 	})
 }
 
-// Comment adds a comment at the end: a heading with its time and author, then its text, escaped.
+// MaxComment is a comment's length at most, in characters: a note's (docs/design.md §4.10).
+const MaxComment = 500
+
+// CommentText is a comment's text as kb writes it, its line ends LF and its ends trimmed, or why it can't be one:
+// what every writer checks, the command and the board alike, so a line break counts once whoever sent it.
+func CommentText(text string) (string, error) {
+	if !utf8.ValidString(text) { // JSON and the page would show U+FFFD, another text than the one given
+		return "", errors.New("the comment isn't UTF-8")
+	}
+	text = strings.TrimSpace(lineEnd.Replace(text))
+	if text == "" {
+		return "", errors.New("the comment is empty")
+	}
+	if n := utf8.RuneCountInString(text); n > MaxComment {
+		return "", fmt.Errorf("the comment is %d characters; keep it to %d characters", n, MaxComment)
+	}
+	return text, nil
+}
+
+// Comment adds a comment at the end, as CommentText gives it: a heading with its time and author, then its text,
+// escaped.
 func (s Store) Comment(id, author, text string, now time.Time) error {
 	if author == "" || strings.ContainsFunc(author, isControl) || strings.Contains(author, "·") {
 		return fmt.Errorf("%q can't sign a comment's heading", author)
 	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return errors.New("the comment is empty")
+	text, err := CommentText(text)
+	if err != nil {
+		return err
 	}
 	return s.update(id, func(card string) (string, error) {
 		if !strings.HasSuffix(card, "\n") {
@@ -367,6 +408,32 @@ func (s Store) Attach(id string, source *os.File, name string) (string, error) {
 		return fmt.Errorf("no free name for %s", name)
 	})
 	return taken, err
+}
+
+// Open opens an attachment to read, as the board serves it: a name that passes the check, and a file that passes
+// the rules on links and file types, checked on the file opened (docs/design.md §4.12). *Refused where it doesn't,
+// fs.ErrNotExist where there's none of that name, ErrNoCard where there's no card.
+func (s Store) Open(id, name string) (*os.File, error) {
+	if !ValidAttachment(name) {
+		return nil, &BadName{Name: name}
+	}
+	if !ValidID(id) {
+		return nil, ErrNoCard
+	}
+	root, err := s.root()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNoCard
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	folder, err := openDir(root, id)
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	return openFile(folder, name, unix.O_RDONLY, 0)
 }
 
 // BadName is an attachment's name that fails the check.

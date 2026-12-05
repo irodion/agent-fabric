@@ -31,9 +31,6 @@ const taskUsage = `usage: kb task add --title T [--project FOLDER | --machine] [
        kb task show <id>
 A description or comment given as - is read from stdin (docs/design.md §4.12).`
 
-// maxText is a comment's limit, a note's (docs/design.md §4.10).
-const maxText = 500
-
 // usageError is the command line's fault: exit 2.
 type usageError struct{ error }
 
@@ -291,15 +288,12 @@ func taskComment(call context.Context, args []string, ctx kbmcp.Context) error {
 		}
 		text = string(data)
 	}
-	if !allUTF8(text, agent) { // as for kb task add: a card's text is UTF-8
-		return usagef("the comment or its --agent isn't UTF-8")
+	if !utf8.ValidString(agent) { // as for kb task add: a card's text is UTF-8
+		return usagef("--agent isn't UTF-8")
 	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return usagef("the comment is empty; give the text as an argument, or - to read it from stdin")
-	}
-	if n := utf8.RuneCountInString(text); n > maxText {
-		return usagef("the comment is %d characters; keep it to %d characters", n, maxText)
+	text, err = tasks.CommentText(text) // before kb sign: the command line's fault, found without asking kb
+	if err != nil {
+		return usageError{err}
 	}
 	signature, err := ctx.Sign(call, agent)
 	if err != nil {
