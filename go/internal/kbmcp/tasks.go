@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/irodion/agent-fabric/go/internal/gitinfo"
 	"github.com/irodion/agent-fabric/go/internal/notes"
@@ -244,11 +245,14 @@ func (ctx Context) Task(call context.Context, id string) (string, error) {
 
 // oneLine keeps a value an agent wrote on its line of a list, as shown.py's shown does: every character that acts
 // instead of showing (Unicode's Cc, Cf, Zl and Zp), such as a terminal's escape or a bidi override that could
-// reorder the line, is written as an escape.
+// reorder the line, is written as an escape, and so is a byte that isn't UTF-8, which a card's body may hold, as a
+// replacement character would hide it.
 func oneLine(text string) string {
 	var b strings.Builder
-	for _, r := range text {
+	for i, r := range text {
 		switch {
+		case r == utf8.RuneError && !strings.HasPrefix(text[i:], string(utf8.RuneError)): // a bad byte, not U+FFFD
+			fmt.Fprintf(&b, `\x%02x`, text[i])
 		case r == '\t' || !unseen(r):
 			b.WriteRune(r)
 		case r <= 0xff:
