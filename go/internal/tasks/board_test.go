@@ -127,6 +127,33 @@ func TestACommentIsHeldToANotesLengthWithItsLineEndsAsLF(t *testing.T) {
 	}
 }
 
+func TestSplitCommentsReadsTheHeadingsCommentWritesAndOnesWrittenByHand(t *testing.T) {
+	store := newStore(t)
+	id := add(t, store, "a", "todo")
+	must(t, store.Comment(id, "Codex", "first\nline", later))
+	path := filepath.Join(store.Dir, id, "card.md")
+	byHand := "### 2026-12-05T10:00:00+02:00 · rodion\nan offset, as a person writes it\n### a heading of mine\nfree\n"
+	must(t, os.WriteFile(path, []byte(read(t, store, id)+byHand), 0o644))
+	entry, err := store.Get(id)
+	must(t, err)
+
+	got := tasks.SplitComments(entry.Card.Comments)
+
+	want := []tasks.Comment{
+		{At: later, Heading: "Codex", Text: "first\nline"},
+		{At: time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC), Heading: "rodion", Text: "an offset, as a person writes it"},
+		{Heading: "a heading of mine", Text: "free"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if !got[i].At.Equal(want[i].At) || got[i].Heading != want[i].Heading || got[i].Text != want[i].Text {
+			t.Errorf("comment %d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestAMoveForAVersionThatIsntOneIsRefused(t *testing.T) {
 	store := newStore(t)
 	id := add(t, store, "a", "todo")

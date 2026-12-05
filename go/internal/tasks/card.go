@@ -38,7 +38,8 @@ func SplitComments(text string) []Comment {
 		if heading, ok := strings.CutPrefix(line, "### "); ok {
 			comment := Comment{Heading: heading}
 			if at, author, ok := strings.Cut(heading, signedBy); ok {
-				if when, err := time.Parse(stamp, at); err == nil {
+				// RFC 3339, of which kb's stamp is one form: a heading a person writes may carry an offset
+				if when, err := time.Parse(time.RFC3339, at); err == nil {
 					comment = Comment{At: when, Heading: author}
 				}
 			}
