@@ -271,13 +271,16 @@ func (ctx Context) Reindex(call context.Context) (string, error) {
 	return counted(count, "page") + " in " + workspace.Index, nil
 }
 
+// errProjectAndAll refuses a list asked for one project and for all of them, sessions' or cards'.
+var errProjectAndAll = errors.New("a project or all projects, not both")
+
 // CheckSessions says what list_sessions can't take of its arguments, as Check does search's.
 func (ctx Context) CheckSessions(args SessionsArgs) error {
 	if _, err := ctx.day(args.Since); err != nil {
 		return err
 	}
 	if args.AllProjects && args.Project != "" {
-		return errors.New("a project or all projects, not both")
+		return errProjectAndAll
 	}
 	// One no digest holds: its files are the project's, each by its path in it.
 	if file := path.Clean(filepath.ToSlash(args.File)); args.File != "" &&

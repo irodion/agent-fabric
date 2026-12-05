@@ -3,7 +3,6 @@ package kbmcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -147,7 +146,7 @@ func (ctx Context) Sign(call context.Context, agent string) (map[string]string, 
 // CheckTasks says what's wrong with the filters, the caller's fault, in words for the command line and the tool.
 func (ctx Context) CheckTasks(args TasksArgs) error {
 	if args.Project != "" && args.AllProjects {
-		return errors.New("a project or all projects, not both")
+		return errProjectAndAll
 	}
 	if args.Status != "" && args.Status != tasks.Unsorted && !slices.Contains(tasks.Lanes, args.Status) {
 		return fmt.Errorf("status %q: a lane, %s, or %s", args.Status, strings.Join(tasks.Lanes, ", "),
