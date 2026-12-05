@@ -111,7 +111,7 @@ code, .mono { font: 14px/1.4 var(--mono); overflow-wrap: anywhere }
   background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
 }
 .status button + button { border-top: 1px solid var(--line) }
-.status button:disabled { color: var(--ink); cursor: default }
+.status button:disabled { cursor: default }
 .status button:disabled::before {
   content: ""; width: 6px; height: 12px; margin: -3px 14px 0 -24px; border: solid var(--ink); border-width: 0 2px 2px 0;
   transform: rotate(45deg);
@@ -149,4 +149,3 @@ code, .mono { font: 14px/1.4 var(--mono); overflow-wrap: anywhere }
   body:not(.with-card) #side { border-right: 0; padding-bottom: 8px }
   #list { border-right: 0 }
 }
-@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto } }

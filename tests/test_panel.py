@@ -146,12 +146,12 @@ def test_a_session_finished_in_the_last_day_is_listed_and_an_older_one_is_not(la
     assert "s1" not in page["live"]
 
 
-def other_repo(lab: Lab, name: str) -> Path:
-    folder = lab.repo.parent / name
-    folder.mkdir()
+def other_repo(lab: Lab, name: str, parent: Path | None = None, owner: str = "me") -> Path:
+    folder = (parent or lab.repo.parent) / name
+    folder.mkdir(parents=True)
     for args in (
         ("init", "-q", "-b", "main"),
-        ("remote", "add", "origin", f"git@github.com:me/{name}.git"),
+        ("remote", "add", "origin", f"git@github.com:{owner}/{name}.git"),
         ("commit", "-q", "--allow-empty", "-m", "start"),
     ):
         git(folder, lab.env, *args)
@@ -302,11 +302,11 @@ def test_a_host_listed_in_the_config_is_served(lab: Lab, kb_go: Path) -> None:
 
 def test_a_panel_listens_on_each_address_its_config_lists(lab: Lab, kb_go: Path) -> None:
     """Loopback for the machine itself and a tailnet's address for a tablet, both at once (§4.8, 2026-12-05)."""
-    configure(lab, '[panel]\nlisten = ["127.0.0.1:0", "127.0.0.2:0"]\n')
-    process = subprocess.Popen([str(kb_go), "panel"], env=lab.env, stderr=subprocess.PIPE, text=True)
-    assert process.stderr is not None
-    try:
-        urls = [process.stderr.readline().removeprefix("kb panel: serving ").strip() for _ in range(2)]
+    with started(lab, kb_go, '[panel]\nlisten = ["127.0.0.1:0", "127.0.0.2:0"]\n') as running:
+        assert running.process.stderr is not None
+        second = running.process.stderr.readline()
+        assert second.startswith("kb panel: serving "), second
+        urls = [running.url, second.removeprefix("kb panel: serving ").strip()]
 
         assert [url.split(":")[1] for url in urls] == ["//127.0.0.1", "//127.0.0.2"], urls
         with httpx.Client(trust_env=False) as direct:  # no proxy a sandbox sets, which knows 127.0.0.1 alone as local
@@ -315,9 +315,6 @@ def test_a_panel_listens_on_each_address_its_config_lists(lab: Lab, kb_go: Path)
             # each address's own names: not the other's address with this one's port
             other = f"127.0.0.1:{urls[1].rstrip('/').rsplit(':', 1)[1]}"
             assert direct.get(urls[1], headers={"Host": other}).status_code == 403
-    finally:
-        process.terminate()
-        process.wait(10)
 
 
 @pytest.mark.parametrize(

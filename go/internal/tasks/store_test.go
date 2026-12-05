@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -33,6 +34,19 @@ func add(t *testing.T, store tasks.Store, title, status string) string {
 		t.Fatal(err)
 	}
 	return card.ID
+}
+
+// oddFiles puts beside a card what kb refuses or passes over, with ok.png, which it takes: a link to a secret
+// outside the folder, a hard link to it, a FIFO and a folder.
+func oddFiles(t *testing.T, folder string) {
+	t.Helper()
+	secret := filepath.Join(t.TempDir(), "id_ed25519")
+	must(t, os.WriteFile(secret, []byte("key"), 0o600))
+	must(t, os.Symlink(secret, filepath.Join(folder, "linked.png")))
+	must(t, os.Link(secret, filepath.Join(folder, "hard.png")))
+	must(t, syscall.Mkfifo(filepath.Join(folder, "pipe.png"), 0o644))
+	must(t, os.Mkdir(filepath.Join(folder, "sub"), 0o755))
+	must(t, os.WriteFile(filepath.Join(folder, "ok.png"), []byte("png"), 0o644))
 }
 
 func read(t *testing.T, store tasks.Store, id string) string {

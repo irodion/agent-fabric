@@ -259,13 +259,13 @@ def panel_settings(config: Config) -> PanelSettings:
     table = _fabricd_table(config, "panel")
     listen = table.get("listen", PANEL_LISTEN)
     addresses = [listen] if isinstance(listen, str) else listen
-    if (
-        not isinstance(addresses, list)
-        or not addresses
-        or not all(isinstance(address, str) and _an_address(address) for address in addresses)
-        # once as a socket, not as text: "[::1]:8090" and "[0::1]:8090" would fail the second bind on every start
-        or len({_socket(address) for address in addresses}) < len(addresses)
-    ):
+    sockets = (
+        [_socket(address) if isinstance(address, str) else None for address in addresses]
+        if isinstance(addresses, list)
+        else []
+    )
+    # each once as a socket, not as text: "[::1]:8090" and "[0::1]:8090" would fail the second bind on every start
+    if not isinstance(addresses, list) or not sockets or None in sockets or len(set(sockets)) < len(sockets):
         raise ValueError(
             "[panel] listen is an IP address and a port, or a list of them, each once, not a wildcard or a name, "
             f'as "{PANEL_LISTEN}", not {listen!r}'
@@ -278,30 +278,25 @@ def panel_settings(config: Config) -> PanelSettings:
     return PanelSettings(tuple(addresses), tuple(hosts))
 
 
-def _an_address(listen: str) -> bool:
+def _socket(listen: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int] | None:
+    """The socket an address and port name, however they're written, as kb-go panel's checkListen reads them: an IPv4
+    address mapped into IPv6 is the IPv4 one. None for what it refuses: a name, a wildcard, a zone, no port."""
     host, colon, port = listen.rpartition(":")
     if not colon or not port.isascii() or not port.isdigit() or int(port) > 65535:
-        return False
+        return None
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     elif ":" in host:  # an IPv6 address needs its brackets beside a port
-        return False
+        return None
     if "%" in host:  # a zone, which Go's net.ParseIP, and so kb-go panel, refuses
-        return False
+        return None
     try:
-        return not ipaddress.ip_address(host).is_unspecified
+        ip = ipaddress.ip_address(host)
     except ValueError:
-        return False
-
-
-def _socket(listen: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]:
-    """The socket an address `_an_address` takes names, however it's written: an IPv4 address mapped into IPv6 is
-    the IPv4 one, as kb-go panel takes it."""
-    host, _, port = listen.rpartition(":")
-    ip = ipaddress.ip_address(host.removeprefix("[").removesuffix("]"))
+        return None
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        return ip.ipv4_mapped, int(port)
-    return ip, int(port)
+        ip = ip.ipv4_mapped
+    return None if ip.is_unspecified else (ip, int(port))
 
 
 def _fabricd_table(config: Config, name: str) -> dict[str, object]:

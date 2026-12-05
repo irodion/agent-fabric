@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -156,6 +157,9 @@ func (s Store) View(selected string, now time.Time) (View, error) {
 // loop it was made from share a workspace (docs/design.md §4.12). Loops have the board's reads alone to show them, so
 // a config or a tasks folder the board can't read leaves them unmarked, as the board says why.
 func (s Store) mark(lists ...[]Loop) {
+	if !slices.ContainsFunc(lists, func(loops []Loop) bool { return len(loops) > 0 }) {
+		return // no loops: not even the config to read, on each reload
+	}
 	spaces, err := s.spaces()
 	if err != nil {
 		return
