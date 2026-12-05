@@ -4,14 +4,16 @@ in two workspaces: the default one, where the lab's repo is, and a `[[workspace]
 import re
 import subprocess
 from collections.abc import Iterator
+from html import escape
 from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
 import pytest
-from test_digester import Lab, a_repo, an_env, git
+from test_digester import SKIPPED_TEST, Lab, a_repo, an_env, git
 from test_panel import LISTEN, Panel, a_skip_then_a_todo, configure, started, texts
 from test_task import CLAUDE
+from test_tracker import SECOND, T0, turn
 
 
 @pytest.fixture
@@ -198,9 +200,15 @@ def test_a_comment_the_writer_wouldnt_take_is_refused_and_nothing_written(
 ) -> None:
     card = a_card(lab, kb_go, lab.repo, "Flaky parser test")
     before = card_file(lab, card).read_text()
-    for text, why in (("x" * 501, "keep it to 500 characters"), (" \r\n ", "the comment is empty")):
-        done = post(panel, f"/tasks/{card}/comment", {"text": text})
-        assert (done.status_code, why in done.text) == (400, True), done.text
+
+    too_long = post(panel, f"/tasks/{card}/comment", {"text": "x" * 501})  # past the page's own maxlength
+    # only space, which the page's own `required` lets through: back to the card, saying so
+    empty = post(panel, f"/tasks/{card}/comment", {"text": " \r\n "})
+
+    assert (too_long.status_code, "keep it to 500 characters" in too_long.text) == (400, True), too_long.text
+    assert (empty.status_code, empty.headers["Location"]) == (303, f"/tasks?card={card}&said=empty")
+    shown = texts(httpx.get(f"{panel.origin}{empty.headers['Location']}").text)["said"]
+    assert shown == "The comment was empty, so nothing was added."
     assert card_file(lab, card).read_text() == before
 
 
@@ -231,7 +239,18 @@ def test_an_attachment_shows_inline_only_as_an_image_whose_first_bytes_match_its
         else:
             assert got.headers["Content-Type"] == "application/octet-stream", name
             assert got.headers["Content-Disposition"] == f"attachment; filename={name}", name
+        # another site's page can't show it, nor tell whether it's there by trying
+        assert got.headers["Cross-Origin-Resource-Policy"] == "same-origin", name
     assert "img-src 'self'" in httpx.get(f"{panel.origin}/tasks").headers["Content-Security-Policy"]
+
+
+def test_no_other_page_can_frame_the_board_where_a_tap_could_move_a_card(panel: Panel) -> None:
+    """The sessions page still can be, as VS Code's Simple Browser shows a page in a frame (§4.8)."""
+    shown = httpx.get(f"{panel.origin}/tasks")
+
+    assert "frame-ancestors 'self'" in shown.headers["Content-Security-Policy"]
+    assert shown.headers["X-Frame-Options"] == "SAMEORIGIN"
+    assert "frame-ancestors" not in httpx.get(panel.url).headers["Content-Security-Policy"]
 
 
 def test_an_attachment_kb_refuses_or_doesnt_have_isnt_served(
@@ -283,6 +302,7 @@ def test_the_board_answers_only_to_the_panels_host_names(lab: Lab, kb_go: Path, 
     """A page another site rebinds to the panel's address names its own site in Host and Origin both (§4.8)."""
     card = a_card(lab, kb_go, lab.repo, "Flaky parser test")
     evil = {"Host": "evil.example", "Origin": "http://evil.example"}
+    assert httpx.get(f"{panel.origin}/tasks").status_code == 200
     assert httpx.get(f"{panel.origin}/tasks", headers=evil).status_code == 403
     assert httpx.post(f"{panel.origin}/tasks/{card}/comment", data={"text": "x"}, headers=evil).status_code == 403
     assert "· panel" not in card_file(lab, card).read_text()
@@ -308,8 +328,9 @@ def test_the_board_refuses_a_workspace_lane_or_card_it_doesnt_have(
         ({"status": "wip", "version": shown}, 400),
     ):
         assert post(panel, f"/tasks/{card}/move", data).status_code == status, data
-    assert post(panel, "/tasks/t000000/move", {"status": "done", "version": shown}).status_code == 404
-    assert post(panel, "/tasks/t000000/comment", {"text": "x"}).status_code == 404
+    for missing in ("t000000", "zzz"):  # none of that id, and no id at all
+        assert post(panel, f"/tasks/{missing}/move", {"status": "done", "version": shown}).status_code == 404
+        assert post(panel, f"/tasks/{missing}/comment", {"text": "x"}).status_code == 404
     assert lane_of(lab, kb_go, lab.repo, card) == "backlog"
 
 
@@ -346,7 +367,10 @@ def test_a_config_whose_workspaces_cant_be_read_is_an_error_on_the_board_alone(l
     """Not an empty board, which would hide every card without a word; the sessions page doesn't need them."""
     with started(lab, kb_go, '[[workspace]]\nroot = "not/a/full/path"\n' + LISTEN) as running:
         done = httpx.get(f"{running.origin}/tasks")
-        assert (done.status_code, "can't read kb's config" in done.text) == (500, True), done.text
+        assert done.status_code == 500
+        assert done.text == (
+            "kb panel: the board can't list the workspaces: kb's config can't be read; kb doctor says why\n"
+        )
         assert httpx.get(running.url).status_code == 200
 
 
@@ -368,6 +392,25 @@ def test_the_sessions_page_marks_a_loop_that_has_a_card_with_each_of_its_cards(
     assert theirs not in page["carried"]  # L1 is the default workspace's
     assert "Card" not in page["own"]
     assert f'href="/tasks?card={first}"' in html
+
+
+def test_a_loop_in_a_workspace_root_is_marked_with_its_cards(
+    lab: Lab, kb_go: Path, client: Path, panel: Panel
+) -> None:
+    """state.db names a root's loop by the root as Python resolves it, and the board reads the root's cards by the
+    same name (§4.11)."""
+    lab.source.add("c1", cwd=str(client))
+    turn(lab.source, "c1", T0)
+    lab.step(T0 + 3 * SECOND)
+    (client / "tests").mkdir()
+    (client / "tests" / "test_retry.py").write_text(SKIPPED_TEST)
+    lab.step(T0 + 10 * SECOND)
+    card = task(lab, kb_go, client, "add", "--from-loop", "1").split()[0]
+
+    html = panel.html("c1")
+
+    assert f"Card {card}, in Backlog" in texts(html)["own"]
+    assert f'href="{escape("/tasks?" + urlencode({"card": card, "w": str(client.parent)}))}"' in html
 
 
 def test_the_board_links_back_to_the_sessions_and_the_sessions_page_to_it(panel: Panel) -> None:

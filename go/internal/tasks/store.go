@@ -302,6 +302,9 @@ func (s Store) move(id, status string, read *string) error {
 // MaxComment is a comment's length at most, in characters: a note's (docs/design.md §4.10).
 const MaxComment = 500
 
+// ErrEmpty is a comment with nothing but space, which each writer answers in its own way.
+var ErrEmpty = errors.New("the comment is empty")
+
 // CommentText is a comment's text as kb writes it, its line ends LF and its ends trimmed, or why it can't be one:
 // what every writer checks, the command and the board alike, so a line break counts once whoever sent it.
 func CommentText(text string) (string, error) {
@@ -310,7 +313,7 @@ func CommentText(text string) (string, error) {
 	}
 	text = strings.TrimSpace(lineEnd.Replace(text))
 	if text == "" {
-		return "", errors.New("the comment is empty")
+		return "", ErrEmpty
 	}
 	if n := utf8.RuneCountInString(text); n > MaxComment {
 		return "", fmt.Errorf("the comment is %d characters; keep it to %d characters", n, MaxComment)
