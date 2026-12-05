@@ -165,8 +165,9 @@ func (ctx Context) Tasks(call context.Context, args TasksArgs) (string, error) {
 	var store tasks.Store
 	var project string
 	var err error
-	if folder := ctx.Resolve(args.Project); args.Project != "" && isDir(folder) {
-		// a folder, as kb note's --project: its project, which must be in this workspace, as kb paths checks
+	if folder := ctx.Resolve(args.Project); args.Project != "" && args.Project != notes.Machine && isDir(folder) {
+		// a folder, as kb note's --project: its project, which must be in this workspace, as kb paths checks; but
+		// machine is the machine's, as kb inbox reads it first
 		store, project, err = ctx.For(call, folder)
 	} else {
 		store, err = ctx.Store(call)
@@ -207,7 +208,7 @@ func isDir(path string) bool {
 }
 
 // Task is one card, its file as read and its attachments' names, under its header; a card kb can't read or refuses
-// by its id with why.
+// by its id with why. Its text is shown line by line, as kb inbox shows a note's (§7).
 func (ctx Context) Task(call context.Context, id string) (string, error) {
 	store, err := ctx.Store(call)
 	if err != nil {
@@ -220,7 +221,7 @@ func (ctx Context) Task(call context.Context, id string) (string, error) {
 	if entry.Card == nil {
 		return untrusted(taskHeader, "kb-task", entry.ID+" · "+oneLine(entry.Problem)+"\n"), nil
 	}
-	text := entry.Text
+	text := byLine(entry.Text)
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
@@ -259,6 +260,16 @@ func oneLine(text string) string {
 		}
 	}
 	return b.String()
+}
+
+// byLine is text shown line by line, as shown.py's shown(text, lines=True): each line as oneLine writes it, and the
+// line breaks kept.
+func byLine(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = oneLine(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // unseen is shown.py's UNSEEN: a rune of a category that acts rather than shows.
