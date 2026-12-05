@@ -1781,11 +1781,12 @@ Reproduced with --count 50.
   Each answers what its twin prints, `kb task list` or `kb task show`, through the same code in kb-go, so the
   filters, the default, a card kb can't read or refuses, and the header and markers are the CLI's. Neither makes
   `tasks/` or takes a card's lock. A filter neither takes is an error, in words that name neither the CLI's options
-  nor the tool's arguments. Both now show a card's text as `kb inbox` shows a note's (§7): line by line, with each
-  character that acts instead of showing, such as an escape, a bidi override or an invisible tag, written as an
-  escape, since an agent can write the file past kb, and a byte that isn't UTF-8 as its own, not as a character
-  that would hide it. And a project of `machine` is the machine's cards, as for `kb
-  inbox`, though the current folder holds a folder of that name.
+  nor the tool's arguments. `get_task` and `kb task show` now give a card's file as `kb inbox` shows a note's text
+  (§7): line by line, with each character that acts instead of showing, such as an escape, a bidi override or an
+  invisible tag, written as an escape, since an agent can write the file past kb, and a byte that isn't UTF-8 as its
+  own escape. A list line was already shown so, though a field's byte that isn't UTF-8 is read by JSON as U+FFFD
+  first. And a project of `machine` is the machine's cards, as for `kb inbox`, though the current folder holds a
+  folder of that name.
 
 ## 5. Processes, ports, locations
 

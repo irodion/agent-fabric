@@ -3,10 +3,8 @@ package main
 
 import (
 	"context"
-	"maps"
 	"os"
 	"os/exec"
-	"slices"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,8 +38,8 @@ func TestKbMcpServesItsToolsOverStdio(t *testing.T) {
 		readOnly[tool.Name] = tool.Annotations != nil && tool.Annotations.ReadOnlyHint
 	}
 	for _, name := range []string{"list_notes", "list_tasks", "get_task"} { // the cards' too (§4.12), read-only
-		if hinted, served := readOnly[name]; !served || !hinted {
-			t.Errorf("%s: served %v, read-only %v, among %v", name, served, hinted, slices.Collect(maps.Keys(readOnly)))
+		if !readOnly[name] {
+			t.Errorf("%s isn't served read-only: %v", name, readOnly)
 		}
 	}
 }
