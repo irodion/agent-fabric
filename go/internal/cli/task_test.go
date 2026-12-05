@@ -244,7 +244,7 @@ func TestKbTaskCommentIsLimitedAsANoteIs(t *testing.T) {
 	if got := task(ctx, "", "comment", id, strings.Repeat("x", 501)); got.code != 2 || !strings.Contains(got.stderr, "500") {
 		t.Fatalf("%+v", got)
 	}
-	if got := task(ctx, "", "comment", id, "  "); got.code != 2 {
+	if got := task(ctx, "", "comment", id, "  "); got.code != 2 || !strings.Contains(got.stderr, "or - to read it from stdin") {
 		t.Fatalf("%+v", got)
 	}
 	if got := task(ctx, "", "comment", id, "--agent", "panel", "x"); got.code != 2 {

@@ -292,7 +292,7 @@ func taskComment(call context.Context, args []string, ctx kbmcp.Context) error {
 		return usagef("--agent isn't UTF-8")
 	}
 	text, err = tasks.CommentText(text) // before kb sign: the command line's fault, found without asking kb
-	if errors.Is(err, tasks.ErrEmpty) {
+	if errors.Is(err, tasks.ErrEmpty) { // kb note --task's text comes on stdin too, so the same words for both
 		return usagef("the comment is empty; give the text as an argument, or - to read it from stdin")
 	}
 	if err != nil {

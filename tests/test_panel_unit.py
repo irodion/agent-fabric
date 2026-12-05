@@ -102,6 +102,7 @@ def test_a_panel_without_kb_go_says_to_install_it(lab: Lab) -> None:
         ('listen = ["127.0.0.1:8090", 8091]', "[panel] listen"),
         ('listen = ["127.0.0.1:8090", "127.0.0.1:8090"]', "[panel] listen"),
         ('listen = ["[::1]:8090", "[0::1]:08090"]', "[panel] listen"),  # one socket, written two ways
+        ('listen = ["127.0.0.1:8090", "[::ffff:127.0.0.1]:8090"]', "[panel] listen"),  # IPv4, mapped into IPv6
         ('hosts = "devbox"', "[panel] hosts"),
         ('hosts = ["devbox:8090"]', "[panel] hosts"),
     ],
