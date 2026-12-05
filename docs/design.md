@@ -1783,7 +1783,8 @@ Reproduced with --count 50.
   `tasks/` or takes a card's lock. A filter neither takes is an error, in words that name neither the CLI's options
   nor the tool's arguments. Both now show a card's text as `kb inbox` shows a note's (§7): line by line, with each
   character that acts instead of showing, such as an escape, a bidi override or an invisible tag, written as an
-  escape, since an agent can write the file past kb. And a project of `machine` is the machine's cards, as for `kb
+  escape, since an agent can write the file past kb, and a byte that isn't UTF-8 as its own, not as a character
+  that would hide it. And a project of `machine` is the machine's cards, as for `kb
   inbox`, though the current folder holds a folder of that name.
 
 ## 5. Processes, ports, locations
