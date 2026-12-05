@@ -30,15 +30,16 @@ type Comment struct {
 	Heading, Text string // Heading: the author, or the whole heading where it isn't kb's; "" before any heading
 }
 
-// SplitComments splits a card's comments at each heading Store.Comment writes; a heading written another way is
-// kept as it is, and text before the first, as a comment of its own.
+// SplitComments splits a card's comments at each `### ` heading: `<time> · <author>`, the time in RFC 3339 as Go's
+// time package reads it, which takes the stamp Store.Comment writes and the offset a person editing by hand may
+// write, is read as a time and an author; any other heading is kept as it is, and text before the first heading, as
+// a comment of its own. It reads more than created's stamp takes, as it only shows what it reads.
 func SplitComments(text string) []Comment {
 	var found []Comment
 	for line := range strings.SplitSeq(text, "\n") {
 		if heading, ok := strings.CutPrefix(line, "### "); ok {
 			comment := Comment{Heading: heading}
 			if at, author, ok := strings.Cut(heading, signedBy); ok {
-				// RFC 3339, of which kb's stamp is one form: a heading a person writes may carry an offset
 				if when, err := time.Parse(time.RFC3339, at); err == nil {
 					comment = Comment{At: when, Heading: author}
 				}
