@@ -53,7 +53,7 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 		return failed
 	}
 	ending := make(chan struct{})
-	handler := Handler(Store{Path: db}, names(settings, listener.Addr()), ending)
+	handler := Handler(Store{Path: db, Env: env}, names(settings, listener.Addr()), ending)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	server.RegisterOnShutdown(func() { close(ending) }) // the event streams end, or a stop would wait for them
 	fmt.Fprintf(stderr, "kb panel: serving http://%s/\n", listener.Addr())
@@ -117,7 +117,8 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		}
 		http.Redirect(w, r, "/?s="+url.QueryEscape(r.PostFormValue("s")), http.StatusSeeOther)
 	})
-	for _, name := range []string{"panel.css", "panel.js"} {
+	mux.HandleFunc("GET /tasks", boardPage(store))
+	for _, name := range []string{"panel.css", "panel.js", "tasks.css"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, assets, "assets/"+name)
 		})

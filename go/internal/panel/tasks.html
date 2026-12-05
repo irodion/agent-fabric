@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks, kb panel</title><link rel="stylesheet" href="/tasks.css"></head>
+<body>
+<nav id="side" aria-label="Workspaces and lanes"><h1>Tasks</h1>
+<section id="workspaces"><h2>Workspace</h2><ul class="group">
+{{- range .Spaces}}<li><a href="{{link .Key "" ""}}"{{if eq .Key $.Space.Key}} aria-current="page"{{end}}><span class="label">{{.Name}}</span> <span class="count">{{if .Problem}}?{{else}}{{len .Entries}}{{end}}</span></a></li>{{end -}}
+</ul></section>
+<section id="lanes"><h2>Lanes</h2><ul class="group">
+{{- range .Lanes}}<li><a class="{{.Name}}" href="{{link $.Space.Key .Name ""}}"{{if eq .Name $.Lane}} aria-current="page"{{end}}><span class="label">{{.Label}}</span> <span class="count">{{.Count}}</span></a></li>{{end -}}
+</ul></section>
+<section id="elsewhere"><h2>Panel</h2><ul class="group"><li><a href="/">Sessions</a></li></ul></section>
+</nav>
+<section id="list" aria-labelledby="lane"><header class="bar"><h2 id="lane">{{laneLabel .Lane}}</h2></header>
+{{- with .Space.Problem}}<p class="problem">Can't list this workspace's cards: {{.}}</p>{{end}}
+<ul class="cells">
+{{- range .Cards}}<li><a href="{{link $.Space.Key $.Lane .ID}}">{{with .Card}}<b>{{.Title}}</b> <span>{{.Project}}{{with .Assignee}}, {{.}}{{end}}</span>{{else}}<b class="id">{{.ID}}</b> <span>{{.Problem}}</span>{{end}}</a></li>
+{{- else}}{{if not .Space.Problem}}<li class="none">No cards in {{laneLabel .Lane}}.</li>{{end}}{{end -}}
+</ul></section>
+<main id="card"><p class="empty">Pick a card to see its description and comments.</p></main>
+</body></html>

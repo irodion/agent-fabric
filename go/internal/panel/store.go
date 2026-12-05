@@ -77,9 +77,11 @@ type View struct {
 	Draft          *Draft // the selected session's, nil without one
 }
 
-// Store reads the panel's view from fabricd's `state.db`, whose tables the Python fabricd writes.
+// Store reads the panel's view from fabricd's `state.db`, whose tables the Python fabricd writes, and the board's
+// from each workspace's `tasks/`, as kb's config names them in Env.
 type Store struct {
 	Path string
+	Env  paths.Env
 }
 
 // View reads the page's view, with `selected` the session it shows, else the latest live one. With no `state.db`
