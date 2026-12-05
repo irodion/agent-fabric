@@ -77,30 +77,38 @@ func listenList(listen any) ([]string, bool) {
 		items = list
 	}
 	addresses := make([]string, 0, len(items))
+	var sockets []string
 	for _, item := range items {
 		text, ok := item.(string)
-		if !ok || checkListen(text) != nil || slices.Contains(addresses, text) {
+		if !ok {
 			return nil, false
 		}
-		addresses = append(addresses, text)
+		// once as a socket, not as text: `[::1]:8090` and `[0::1]:8090` would fail the second bind on every start
+		socket, err := checkListen(text)
+		if err != nil || slices.Contains(sockets, socket) {
+			return nil, false
+		}
+		addresses, sockets = append(addresses, text), append(sockets, socket)
 	}
 	return addresses, len(addresses) > 0
 }
 
-// checkListen takes an IP address that isn't a wildcard, and a port.
-func checkListen(listen string) error {
+// checkListen takes an IP address that isn't a wildcard, and a port, and gives the socket they name, written one way.
+func checkListen(listen string) (string, error) {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
-		return fmt.Errorf("not an IP address: %q", host)
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsUnspecified() {
+		return "", fmt.Errorf("not an IP address: %q", host)
 	}
 	digits := port != "" && strings.Trim(port, "0123456789") == "" // not a sign, which Atoi takes and kb doctor not
-	if number, err := strconv.Atoi(port); !digits || err != nil || number > 65535 {
-		return fmt.Errorf("not a port: %q", port)
+	number, err := strconv.Atoi(port)
+	if !digits || err != nil || number > 65535 {
+		return "", fmt.Errorf("not a port: %q", port)
 	}
-	return nil
+	return net.JoinHostPort(ip.String(), strconv.Itoa(number)), nil
 }
 
 // names are the host names the panel answers to, with its port: its address; `localhost` on loopback; elsewhere the

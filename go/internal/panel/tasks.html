@@ -31,7 +31,7 @@
 <p class="about" id="about">{{.Project}}{{with .Assignee}}, for {{.}}{{end}}, added {{with .Agent}}by {{.name}} {{end}}{{ago $.Now .Created}}{{with .Loop}}, from loop L{{.}}{{end}}</p>
 <h2>Description</h2><div class="box text" id="description">{{if .Description}}{{.Description}}{{else}}None.{{end}}</div>
 <h2>Attachments</h2><ul class="box files" id="attachments">
-{{- range $.Card.Attachments}}<li>{{if .Problem}}<span>{{.Name}}</span> <span class="why">{{.Problem}}</span>{{else}}{{if inline .Name}}<img src="{{fileLink $.Space.Key $.Card.ID .Name}}" alt="" loading="lazy">{{end}}<a href="{{fileLink $.Space.Key $.Card.ID .Name}}">{{.Name}}</a>{{end}}</li>
+{{- range $.Card.Attachments}}<li>{{if .Problem}}<span>{{.Name}}</span> <span class="why">{{.Problem}}</span>{{else}}<a href="{{fileLink $.Space.Key $.Card.ID .Name}}">{{if inline .Name}}<img src="{{fileLink $.Space.Key $.Card.ID .Name}}" alt="" loading="lazy">{{end}}<span>{{.Name}}</span></a>{{end}}</li>
 {{- else}}<li>None.</li>{{end}}{{with $.Card.AttachmentsProblem}}<li class="why">{{.}}</li>{{end -}}
 </ul>
 <h2>Refs</h2><ul class="box" id="refs">{{range .Refs}}<li><code>{{.}}</code></li>{{else}}<li>None.</li>{{end}}</ul>

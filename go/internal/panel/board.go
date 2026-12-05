@@ -32,6 +32,7 @@ type Board struct {
 // so a link can't put words of its own there.
 var notices = map[string]string{
 	"changed": "This card changed after you opened it, so it wasn't moved. Here it is as it is now.",
+	"empty":   "The comment was empty, so nothing was added.",
 }
 
 // Shown is a card on its page: as read, with its comments one by one.
@@ -111,7 +112,7 @@ func (e notFound) Error() string { return e.what }
 func (s Store) spaces() ([]Space, error) {
 	every, err := workspace.Every(s.Env)
 	if err != nil {
-		return nil, fmt.Errorf("can't read kb's config: %w", err)
+		return nil, fmt.Errorf("the board can't list the workspaces: %w; kb doctor says why", err)
 	}
 	spaces := make([]Space, 0, len(every))
 	for _, each := range every {
@@ -237,12 +238,16 @@ func boardRoutes(mux *http.ServeMux, store Store) {
 		if !ok {
 			return
 		}
+		id := r.PathValue("id")
 		text, err := tasks.CommentText(r.PostFormValue("text"))
-		if err != nil {
+		if errors.Is(err, tasks.ErrEmpty) { // only space, which the page's own `required` lets through
+			http.Redirect(w, r, pageURL(key, "", id, "empty"), http.StatusSeeOther)
+			return
+		}
+		if err != nil { // too long or not UTF-8: past the page's own checks, so no page of its own
 			http.Error(w, "kb panel: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		id := r.PathValue("id")
 		// The page has no login: whoever typed it, it's the panel's, a name kb refuses an agent (§4.12).
 		if err := cards.Comment(id, "panel", text, time.Now()); err != nil {
 			unserved(w, err, http.StatusConflict)
@@ -256,6 +261,10 @@ func boardRoutes(mux *http.ServeMux, store Store) {
 func form(w http.ResponseWriter, r *http.Request, store Store, what string) (string, tasks.Store, bool) {
 	if !ownPage(r) {
 		http.Error(w, "kb panel: "+what+" comes from the panel's own page", http.StatusForbidden)
+		return "", tasks.Store{}, false
+	}
+	if !tasks.ValidID(r.PathValue("id")) {
+		http.Error(w, "kb panel: no such card in this workspace", http.StatusNotFound)
 		return "", tasks.Store{}, false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxForm)

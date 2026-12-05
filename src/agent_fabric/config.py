@@ -263,7 +263,8 @@ def panel_settings(config: Config) -> PanelSettings:
         not isinstance(addresses, list)
         or not addresses
         or not all(isinstance(address, str) and _an_address(address) for address in addresses)
-        or len(set(addresses)) < len(addresses)
+        # once as a socket, not as text: "[::1]:8090" and "[0::1]:8090" would fail the second bind on every start
+        or len({_socket(address) for address in addresses}) < len(addresses)
     ):
         raise ValueError(
             "[panel] listen is an IP address and a port, or a list of them, each once, not a wildcard or a name, "
@@ -291,6 +292,12 @@ def _an_address(listen: str) -> bool:
         return not ipaddress.ip_address(host).is_unspecified
     except ValueError:
         return False
+
+
+def _socket(listen: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]:
+    """The socket an address `_an_address` takes names, however it's written."""
+    host, _, port = listen.rpartition(":")
+    return ipaddress.ip_address(host.removeprefix("[").removesuffix("]")), int(port)
 
 
 def _fabricd_table(config: Config, name: str) -> dict[str, object]:
