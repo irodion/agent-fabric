@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
@@ -101,8 +102,8 @@ func TestListTasksNarrowsToALaneAndTakesAProjectOrEveryProject(t *testing.T) {
 			"t000002 · backlog · The machine's · machine\nt000003 · todo · Theirs · github.com/acme/other\n" + unreadable},
 		{map[string]any{"all_projects": true, "status": "todo"},
 			"t000003 · todo · Theirs · github.com/acme/other\n" + unreadable},
-		{map[string]any{"project": "../demo", "status": "backlog"}, // a folder, from the server's
-			"t000002 · backlog · The machine's · machine\n" + unreadable},
+		{map[string]any{"project": "../demo"}, // a folder, from the server's
+			"t000002 · backlog · The machine's · machine\nt000001 · doing · Mine · ~/code/demo\n" + unreadable},
 	} {
 		result := call(t, ctx, "list_tasks", c.args)
 		if got, want := marked(text(t, result)), tasksHeader+c.want+"</kb-tasks-M>\n"; result.IsError || got != want {
@@ -141,6 +142,24 @@ func TestGetTaskGivesACardWholeWithItsCommentsAndItsAttachmentsNames(t *testing.
 	}
 }
 
+func TestGetTaskWritesWhatActsInsteadOfShowingAsAnEscapeLineByLine(t *testing.T) {
+	// as kb inbox shows a note's text: an escape, a bidi override, an invisible tag and a line separator, written in
+	// the card's file past kb, reach the agent as escapes, and a line break and a tab stay as they are
+	ctx, cards := tasksKB(t)
+	acting := "\x1b[2J" + string(rune(0x202e)) + string(rune(0xe0041)) + string(rune(0x2028))
+	escaped := "\\x1b[2J" + "\\u" + "202e" + "\\U" + "000e0041" + "\\u" + "2028" // written apart, as escapes
+	file := strings.Replace(card("t000001", "Mine", "~/code/demo", "2026-12-02T08:00:00Z", "doing"),
+		"---\n\n## Comments", "---\nrun\t"+acting+"it\nthen this\n\n## Comments", 1)
+	writeCard(t, cards, "t000001", file)
+
+	result := call(t, ctx, "get_task", map[string]any{"id": "t000001"})
+
+	want := taskHeader + strings.Replace(file, acting, escaped, 1) + "</kb-task-M>\n"
+	if got := marked(text(t, result)); result.IsError || got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestGetTaskOfAnIdThatIsNoCardsIsAToolErrorSayingSo(t *testing.T) {
 	ctx, cards := tasksKB(t)
 	writeCard(t, cards, "t000001", card("t000001", "Mine", "~/code/demo", "2026-12-02T08:00:00Z", "doing"))
@@ -155,7 +174,7 @@ func TestGetTaskOfAnIdThatIsNoCardsIsAToolErrorSayingSo(t *testing.T) {
 	}
 }
 
-// tree is every name under a folder, with its kind and size, to tell that nothing there changed.
+// tree is every name under a folder, with its kind, size and time, to tell that nothing there changed.
 func tree(t *testing.T, root string) []string {
 	t.Helper()
 	var names []string
@@ -167,7 +186,7 @@ func tree(t *testing.T, root string) []string {
 		if err != nil {
 			return err
 		}
-		names = append(names, fmt.Sprintf("%s %v %d", path, info.Mode(), info.Size()))
+		names = append(names, fmt.Sprintf("%s %v %d %v", path, info.Mode(), info.Size(), info.ModTime()))
 		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -202,6 +221,23 @@ func TestListTasksAndGetTaskWriteNothingNorMakeTheTasksFolder(t *testing.T) {
 	}
 	if after := tree(t, cards); !slices.Equal(before, after) {
 		t.Fatalf("before %v, after %v", before, after)
+	}
+}
+
+func TestListTasksOfMachineIsTheMachinesCardsThoughAFolderHasThatName(t *testing.T) {
+	// as kb inbox reads machine before a folder
+	ctx, cards := tasksKB(t)
+	if err := os.Mkdir(filepath.Join(ctx.Cwd, "machine"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCard(t, cards, "t000001", card("t000001", "The folder's", "~/code/demo/machine", "2026-12-02T08:00:00Z", "doing"))
+	writeCard(t, cards, "t000002", card("t000002", "The machine's", "machine", "2026-12-02T09:00:00Z", "backlog"))
+
+	result := call(t, ctx, "list_tasks", map[string]any{"project": "machine"})
+
+	want := tasksHeader + "t000002 · backlog · The machine's · machine\n</kb-tasks-M>\n"
+	if got := marked(text(t, result)); result.IsError || got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
