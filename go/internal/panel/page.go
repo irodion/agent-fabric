@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/irodion/agent-fabric/go/internal/tasks"
 )
 
 //go:embed assets/panel.css assets/panel.js assets/tasks.css
@@ -17,7 +19,8 @@ var boardHTML string
 
 // boardTemplate is the board, design C (docs/design.md §4.12). A card's text is the agent's: plain text, escaped.
 var boardTemplate = template.Must(template.New("board").Funcs(template.FuncMap{
-	"ago": ago, "link": link, "laneLabel": func(lane string) string { return laneLabels[lane] },
+	"ago": ago, "link": link, "fileLink": fileLink, "inline": inline, "lanes": func() []string { return tasks.Lanes },
+	"laneLabel": func(lane string) string { return laneLabels[lane] },
 }).Parse(boardHTML))
 
 // render writes a page; a failure halfway is the connection's, so it's only told.
@@ -30,8 +33,9 @@ func render(w io.Writer, page *template.Template, data any) {
 // page is layout C1 (docs/design.md §4.8). Everything on it is plain text, escaped: a session's text is the agent's.
 var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago, "pair": pair}).Parse(`
 {{- define "dismiss"}}<form method="post" action="/loops/{{.Item.ID}}/dismiss"><input type="hidden" name="s" value="{{.View.Selected.ID}}"><button>Dismiss</button></form>{{end -}}
+{{- define "cards"}}{{range .Cards}}<a class="has-card" href="{{.Link}}">Card {{.ID}}, in {{.Lane}}</a>{{end}}{{end -}}
 {{- define "loop"}}{{with .Item}}<div class="item"><span class="mark {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}"></span>
-<div><div><b>L{{.ID}}</b> <span class="rule {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}">{{.Rule}}</span></div><code>{{.Detail}}</code></div>
+<div><div><b>L{{.ID}}</b> <span class="rule {{if eq .Rule "claimed-success"}}risk{{else}}loop{{end}}">{{.Rule}}</span></div><code>{{.Detail}}</code>{{template "cards" .}}</div>
 {{template "dismiss" $}}</div>{{end}}{{end -}}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -56,7 +60,7 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 <div class="panes"><div class="pane">
 <section id="own"><h3>Open loops</h3>{{range $.Own}}{{template "loop" (pair $ .)}}{{else}}<p class="none">None from this session.</p>{{end}}</section>
 <section id="carried"><h3>From other sessions in this project</h3>{{range $.Carried}}<div class="item"><span class="mark carried"></span>
-<div><div><b>L{{.ID}}</b> <span class="rule carried">{{.Rule}}</span></div><code>{{.Detail}}</code><div class="sub">from {{.Agent}}, {{ago $.Now .Opened}}</div></div>
+<div><div><b>L{{.ID}}</b> <span class="rule carried">{{.Rule}}</span></div><code>{{.Detail}}</code>{{template "cards" .}}<div class="sub">from {{.Agent}}, {{ago $.Now .Opened}}</div></div>
 {{template "dismiss" (pair $ .)}}</div>{{else}}<p class="none">None in this project.</p>{{end}}</section>
 <section id="flags"><h3>Flags</h3>{{range $.Flags}}<div class="item"><span class="mark risk"></span>
 <div><div><span class="rule risk">{{.Rule}}</span></div><code>{{.Detail}}</code><div class="sub">#{{.Ordinal}}, {{ago $.Now .At}}</div></div><span></span></div>{{else}}<p class="none">None.</p>{{end}}</section>

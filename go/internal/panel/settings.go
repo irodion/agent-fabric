@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,14 +20,16 @@ const Listen = "127.0.0.1:8090"
 
 // Settings are the panel's: `[panel] listen` and `[panel] hosts`.
 type Settings struct {
-	Listen string   // an IP address and a port: never a wildcard, which serves every network the machine is on
+	// Listen is where the panel serves: each an IP address and a port, never a wildcard, which serves every network
+	// the machine is on. More than one, as loopback and a tailnet's address for a tablet (2026-12-05).
+	Listen []string
 	Hosts  []string // names the panel answers to beyond those its address gives, as a full MagicDNS name
 }
 
 // ReadSettings reads the panel's settings from kb's config, each its default where it isn't set. An error says the
 // config is wrong, which a restart won't fix.
 func ReadSettings(env paths.Env) (Settings, error) {
-	settings := Settings{Listen: Listen}
+	settings := Settings{Listen: []string{Listen}}
 	file, err := paths.ConfigFile(env)
 	if err != nil {
 		return settings, err
@@ -46,12 +49,12 @@ func ReadSettings(env paths.Env) (Settings, error) {
 		return settings, fmt.Errorf("can't read %s: %w", shown, err)
 	}
 	if listen, ok := data.Panel["listen"]; ok {
-		text, ok := listen.(string)
-		if !ok || checkListen(text) != nil {
-			return settings, fmt.Errorf("[panel] listen is an IP address and a port, not a wildcard or a name, "+
-				"as \"127.0.0.1:8090\", not %#v", listen)
+		addresses, ok := listenList(listen)
+		if !ok {
+			return settings, fmt.Errorf("[panel] listen is an IP address and a port, or a list of them, each once, "+
+				"not a wildcard or a name, as \"127.0.0.1:8090\", not %#v", listen)
 		}
-		settings.Listen = text
+		settings.Listen = addresses
 	}
 	if hosts, ok := data.Panel["hosts"]; ok {
 		list, ok := hosts.([]any)
@@ -65,6 +68,23 @@ func ReadSettings(env paths.Env) (Settings, error) {
 		}
 	}
 	return settings, nil
+}
+
+// listenList reads `[panel] listen`: one address, or a list of at least one, each passing checkListen, each once.
+func listenList(listen any) ([]string, bool) {
+	items := []any{listen}
+	if list, ok := listen.([]any); ok {
+		items = list
+	}
+	addresses := make([]string, 0, len(items))
+	for _, item := range items {
+		text, ok := item.(string)
+		if !ok || checkListen(text) != nil || slices.Contains(addresses, text) {
+			return nil, false
+		}
+		addresses = append(addresses, text)
+	}
+	return addresses, len(addresses) > 0
 }
 
 // checkListen takes an IP address that isn't a wildcard, and a port.

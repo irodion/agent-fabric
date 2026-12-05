@@ -1084,7 +1084,10 @@ changes on disk, polled every half second.
   loopback, the machine's own name elsewhere (as Tailscale's MagicDNS serves it), and those in `[panel] hosts`.
   The names come from the config, never from the request, as a page another site rebinds to the panel's address
   names its own site in both Host and Origin. A dismiss must come from the panel's own page by its Origin. Off
-  loopback there's no login: anyone who reaches the address reads the panel (§7).
+  loopback there's no login: anyone who reaches the address reads the panel (§7). `listen` may also be a list,
+  each address once, such as loopback and the tailnet's address a tablet opens the board on (decided 2026-12-05):
+  the panel serves each, each answering to its own names, and starts on all of them or none, so an address not
+  there yet fails the start for the unit to try again, as one alone does.
 - **Untrusted text.** Everything on the page is escaped, and a Content-Security-Policy lets it run only its own
   script and style. It sets no `frame-ancestors`, as VS Code's Simple Browser shows a page in a frame.
 - **Not built yet.** The notices §4.5 and §8 promise, "capture offline" while agentsview is down and one for a
@@ -1758,6 +1761,18 @@ Reproduced with --count 50.
   process, not an exec, so `kb note` stays testable in-process. The comment's time is kb-go's clock. The
   skill sends a task's progress to its card when the work has one, else to the repo's task list as before; it
   doesn't tell agents to make cards.
+- **Built** (2026-12-05): the board, the third of nine designs drawn for an iPad in Safari: an iPadOS split view,
+  with the workspaces and lanes in a sidebar, a lane's cards in a list, and the card beside them, or in portrait
+  the sidebar and list, then a card full width with a back button. Tap only, with links and forms and no script: a
+  move is a Status menu of the five lanes, a comment a bar at the card's foot. It opens on Doing, or a card's own
+  lane. It reads the workspaces from kb's config on each load, through kb-go's twin of the Python
+  `every_workspace` and `Workspace.tasks`, and a config it can't read is an error there, not an empty board. A page
+  names its workspace by its root, which is matched against the config, never taken as a path. A move carries the
+  version of the card's text the page read, compared under the card's lock, and one refused for it goes back to the
+  card as it is now, saying so. A comment from the page is held to `kb task comment`'s checks, which the store now
+  makes for both, and a line break counts once however the browser sent it. The page's policy lets it load its own
+  images. The sessions page gains a link to the board and, on each loop, a link to each card made from it, read in
+  the loop's own workspace; nothing else on it changes. `[panel] listen` takes a list for a tablet (§4.8).
 
 ## 5. Processes, ports, locations
 
@@ -1765,7 +1780,7 @@ Reproduced with --count 50.
 |---|---|---|
 | `agentsview.service` (sandboxed; user or system unit, §4.1) — `kb doctor --fix` sets it up with fabricd's: two transient user units probe whether they hold, on the machine alone: with the sandbox settings, a home file it can't write and loopback it can reach; with `IPAddressDeny=any` alone, loopback it can't, which shows the filter is applied. Only those answers, and systemd's 226/NAMESPACE, mean a system unit; any other failure can't tell. Where they hold, kb writes and starts a user unit; where not, it stages the system unit with `User=` in its data folder, beside a script that installs it (kb doctor's step copies the script out of the home as root, checks it against the sha256 of the one kb wrote, shows it and runs the copy with `sudo sh` on a y or Y, all one command that stops at any failure with a nonzero status and then removes the copy (an interrupt leaves it in /tmp), so what the administrator reads is what runs; the script enables and starts a first install, restarts one already there only while it's enabled, and refuses a masked unit, one kb didn't write, or a staged unit that differs from the one it was written with), then only reads it. Either unit sets `MemoryHigh=2G`, which a user unit gets only with the memory controller delegated (§4.1, Cost). The probe on the devbox (2026-11-23): the home stays writable, so a system unit. | `agentsview serve --no-browser --no-update-check --port <port> --replace` | `127.0.0.1:<port>` (8080 by default) |
 | `fabricd.service` | tracker, observer, digester. `kb doctor --fix` writes and starts it once a workspace allows a project, as it does ingest's timers: the allow list is the say-so to publish, and a machine that only takes notes runs no daemon (2026-11-22). It runs the installed `fabricd` with a `PATH` of gitleaks' and git's folders, and keeps a unit the user disabled or masked off; `install.sh` restarts a running one of kb's on the new code. `KillMode=mixed`: a stop sends SIGTERM to fabricd alone, which waits for the step under way, so a wiki commit or gitleaks scan it runs isn't killed with it, and `TimeoutStopSec=300` outlasts both, where systemd's 90 s wouldn't outlast a commit's 120 (Bugbot, 2026-11-23) (code review, 2026-11-22). `Restart=on-failure`, except after a config it can't read (exit 2) or another fabricd on its data folder (exit 3), so neither restarts every 30 s; a bad config waits for a fix: `kb doctor` checks fabricd's settings itself and `--fix` starts it once they read. A `fabricd.service` kb didn't write is the user's, left as it is | — |
-| `fabric-panel.service` | `kb-go panel`, the live panel (§4.8). `kb doctor --fix` writes and starts it with fabricd's, on the same condition and with the same handling of a unit the user turned off or wrote. `Restart=on-failure`, except after a config it can't use (exit 2), so an address not there yet at boot, as Tailscale's, is tried again (2026-12-01) | `[panel] listen`, 127.0.0.1:8090 by default |
+| `fabric-panel.service` | `kb-go panel`, the live panel (§4.8). `kb doctor --fix` writes and starts it with fabricd's, on the same condition and with the same handling of a unit the user turned off or wrote. `Restart=on-failure`, except after a config it can't use (exit 2), so an address not there yet at boot, as Tailscale's, is tried again (2026-12-01) | `[panel] listen`, 127.0.0.1:8090 by default, or a list of addresses (2026-12-05) |
 | `llama-panel.service` | `llama-server` with E4B | 127.0.0.1:8091 |
 | `fabric-ingest@<workspace>.timer` | `kb ingest --workspace <workspace>` daily at 03:00, one instance per workspace (`default`, or the root's escaped path, which the unit passes back as the root), each on its own backend: `codex` by default, another agent's CLI, or later `local` (which starts a llama-server on 8092), §4.7. One unit per workspace keeps their locks, failures and last runs apart, so a locked or failing workspace hides nothing about the others, and `kb doctor` reads each from systemd. The run's gate decides whether there's work and a run adds to the branch waiting for review, so a daily run costs no more than a weekly one and review stays weekly. `Persistent=true`, so a machine asleep at 03:00 runs it on waking. `kb doctor --fix` writes a workspace's instance once a project is allowed there, with a `PATH` of the folders of the tools ingest runs, the workspace's backend's CLI and node, since a unit gets none of a shell's (codex lives under nvm), and the shell's `XDG_*_HOME` and the backends' home variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), and removes the instance of a workspace that's gone. It replaces the `fabric-ingest.timer` and `.service` of v0.6 with the `default` instance, which starts disabled or masked if the old timer was. That `PATH` depends on the shell, so a unit counts as current while its own still finds the tools. While systemd runs the timer, `kb doctor` looks for the tools on that saved `PATH`, not the shell's: the timer's row names a tool it lost, and the ingest row checks the shell's `PATH` for a workspace whose timer is off, masked or gone, where `kb ingest` runs from a shell, and for one whose unit can't run (its kb or service gone, a tool lost, systemd not answering). So a shell without nvm, such as a non-interactive ssh, reports no missing codex while the unit finds it, and only a lost tool makes the unit stale there (2026-11-27). The unit keeps the Node it was written with: removing that Node version (an LTS upgrade that drops the old one) breaks each run until `kb doctor --fix` writes the unit again from a shell whose `PATH` finds the new codex. A run that finds another holding ingest's lock exits 75, which the unit counts as a success, and a timer the user disabled or masked stays off, even when `--fix` rewrites its units. `kb doctor` asks systemd whether it's on and running and how its last run went, which needs no marker: a reboot forgets a failure, and the next failed run shows it again | — |
 | `fabric-prune@<workspace>.timer` | `kb prune --workspace <workspace>` weekly, one instance per workspace as for ingest, which writes only when a page meets its trigger (§4.7; `kb lint` runs in `kb ingest`, before its gate) | — |
@@ -1837,8 +1852,8 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
 - Everything binds to 127.0.0.1. No auth needed while loopback-only; agentsview's `--require-auth` if that changes.
   The panel alone can listen elsewhere, by `[panel] listen` (2026-12-01): there it has no login, so whoever reaches
   its address, such as a tailnet's other devices, reads the sessions' loops, flags and drafts, and can dismiss a
-  loop. Once the board is built (§4.12), they also read every workspace's task cards and their attachments, and can
-  move a card and comment on it. It answers only to the names its config gives, which stops another site's page, rebound to its address,
+  loop. With the board (§4.12, built 2026-12-05), they also read every workspace's task cards and their attachments,
+  and can move a card and comment on it. It answers only to the names its config gives, which stops another site's page, rebound to its address,
   from reading it or posting a dismiss (§4.8).
 - Redaction before write, gitleaks gate, pre-commit backstop (§4.5). The wiki repo is not treated as secret-safe.
 - Allow list: only listed projects are published (§4.5).
@@ -1986,7 +2001,8 @@ panel's `/tasks` page; `list_tasks` and `get_task`. The design came first (2026-
 a write's signature (`kb sign`), as §6 has a Go command do, and `kb doctor`'s `tasks` rows and write lists. The
 second is built too (2026-12-04): `kb task add --from-loop`, without the panel's mark on a loop that has a card,
 which comes with the board. So is the third (2026-12-04): `kb note --kind status --task`, which hands the comment
-to kb-go's `kb task comment`, and the skill's change.
+to kb-go's `kb task comment`, and the skill's change. The fourth is built too (2026-12-05): the board, with the
+mark.
 
 **Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too (§11);
 the comparison with the `local` backend, then nightly on it (§10); `kb prune` and `kb retro`.

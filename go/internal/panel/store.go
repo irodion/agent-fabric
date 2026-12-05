@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/pyjson"
+	"github.com/irodion/agent-fabric/go/internal/tasks"
 )
 
 // Session is one of the tracker's, as the panel lists it.
@@ -24,11 +26,18 @@ type Session struct {
 
 // Loop is an open loop (docs/design.md §4.8), with where it was first seen and its latest evidence.
 type Loop struct {
-	ID     int
-	Rule   string
-	Detail string // its latest flag's: a file and line with the line's text, or the command
-	Agent  string // who raised its first flag
-	Opened time.Time
+	ID        int
+	Workspace string // as state.db names it: its root, "" for the default
+	Rule      string
+	Detail    string // its latest flag's: a file and line with the line's text, or the command
+	Agent     string // who raised its first flag
+	Opened    time.Time
+	Cards     []Marked // its workspace's cards made from it (docs/design.md §4.12)
+}
+
+// Marked is a card made from a loop, as the loop shows it.
+type Marked struct {
+	ID, Lane, Link string
 }
 
 // Flag is what a rule that opens no loop found in a session.
@@ -138,8 +147,38 @@ func (s Store) View(selected string, now time.Time) (View, error) {
 	if err != nil {
 		return view, err
 	}
+	s.mark(view.Own, view.Carried)
 	view.Flags, err = flags(db, view.Selected.ID)
 	return view, err
+}
+
+// mark gives each loop the cards made from it: its own workspace's cards whose `loop` names it, as a card and the
+// loop it was made from share a workspace (docs/design.md §4.12). Loops have the board's reads alone to show them, so
+// a config or a tasks folder the board can't read leaves them unmarked, as the board says why.
+func (s Store) mark(lists ...[]Loop) {
+	spaces, err := s.spaces()
+	if err != nil {
+		return
+	}
+	listed := map[string][]tasks.Entry{}
+	for _, loops := range lists {
+		for i := range loops {
+			loop := &loops[i]
+			cards, ok := listed[loop.Workspace]
+			if !ok {
+				if found, err := space(spaces, loop.Workspace); err == nil {
+					cards, _ = found.Store.List()
+				}
+				listed[loop.Workspace] = cards
+			}
+			for _, entry := range cards {
+				if entry.Card != nil && entry.Card.Loop != nil && *entry.Card.Loop == strconv.Itoa(loop.ID) {
+					loop.Cards = append(loop.Cards, Marked{ID: entry.ID, Lane: laneLabels[entry.Lane()],
+						Link: link(loop.Workspace, "", entry.ID)})
+				}
+			}
+		}
+	}
 }
 
 // counts are each session's flags still worth a look: those whose loop is open, and those of rules that open none.
@@ -342,7 +381,7 @@ const evidence = `FROM flags f WHERE f.workspace = l.workspace AND f.project = l
 	AND f.subject = l.subject`
 
 func loops(db *sql.DB, where string, args ...any) ([]Loop, error) {
-	rows, err := db.Query(`SELECT l.id, l.rule,
+	rows, err := db.Query(`SELECT l.id, l.workspace, l.rule,
 		COALESCE((SELECT f.detail `+evidence+` ORDER BY f.at DESC, f.id DESC LIMIT 1), ''),
 		COALESCE((SELECT f.agent `+evidence+` ORDER BY f.at, f.id LIMIT 1), ''),
 		COALESCE((SELECT f.at `+evidence+` ORDER BY f.at, f.id LIMIT 1), l.changed_at)
@@ -355,7 +394,7 @@ func loops(db *sql.DB, where string, args ...any) ([]Loop, error) {
 	for rows.Next() {
 		var loop Loop
 		var opened string
-		if err := rows.Scan(&loop.ID, &loop.Rule, &loop.Detail, &loop.Agent, &opened); err != nil {
+		if err := rows.Scan(&loop.ID, &loop.Workspace, &loop.Rule, &loop.Detail, &loop.Agent, &opened); err != nil {
 			return nil, err
 		}
 		loop.Opened = stamp(opened)

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -47,20 +48,38 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "kb panel: %v\n", err)
 		return badConfig
 	}
-	listener, err := net.Listen("tcp", settings.Listen)
-	if err != nil {
-		fmt.Fprintf(stderr, "kb panel: %v\n", err)
-		return failed
+	// Every address or none: one not there yet, as Tailscale's at boot, fails the start, and the unit tries again.
+	var listeners []net.Listener
+	for _, address := range settings.Listen {
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			for _, open := range listeners {
+				open.Close()
+			}
+			fmt.Fprintf(stderr, "kb panel: %v\n", err)
+			return failed
+		}
+		listeners = append(listeners, listener)
 	}
 	ending := make(chan struct{})
-	handler := Handler(Store{Path: db, Env: env}, names(settings, listener.Addr()), ending)
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
-	server.RegisterOnShutdown(func() { close(ending) }) // the event streams end, or a stop would wait for them
-	fmt.Fprintf(stderr, "kb panel: serving http://%s/\n", listener.Addr())
+	var end sync.Once
+	store := Store{Path: db, Env: env}
+	servers := make([]*http.Server, 0, len(listeners))
+	for _, listener := range listeners {
+		// Each address answers to its own names: a request can't name one address's host at another's.
+		handler := Handler(store, names(settings, listener.Addr()), ending)
+		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+		// the event streams end, or a stop would wait for them
+		server.RegisterOnShutdown(func() { end.Do(func() { close(ending) }) })
+		servers = append(servers, server)
+		fmt.Fprintf(stderr, "kb panel: serving http://%s/\n", listener.Addr())
+	}
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	served := make(chan error, 1)
-	go func() { served <- server.Serve(listener) }()
+	served := make(chan error, len(servers))
+	for i, server := range servers {
+		go func() { served <- server.Serve(listeners[i]) }()
+	}
 	select {
 	case err := <-served:
 		fmt.Fprintf(stderr, "kb panel: %v\n", err)
@@ -69,11 +88,17 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 	}
 	waiting, done := context.WithTimeout(context.Background(), 5*time.Second)
 	defer done()
-	if err := server.Shutdown(waiting); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		fmt.Fprintf(stderr, "kb panel: %v\n", err)
+	for _, server := range servers {
+		if err := server.Shutdown(waiting); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			fmt.Fprintf(stderr, "kb panel: %v\n", err)
+		}
 	}
 	return 0
 }
+
+// ownPage says whether a write comes from the panel's own page, as a browser says in Origin: a page elsewhere can
+// post a form here too.
+func ownPage(r *http.Request) bool { return r.Header.Get("Origin") == "http://"+r.Host }
 
 // Handler serves the panel to requests named for one of `hosts`, each a host and port in lower case. Its event
 // streams end once `ending` closes.
@@ -96,8 +121,7 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		}
 	})
 	mux.HandleFunc("POST /loops/{id}/dismiss", func(w http.ResponseWriter, r *http.Request) {
-		// A page elsewhere can post a form here: only the panel's own page may, which a browser says in Origin.
-		if r.Header.Get("Origin") != "http://"+r.Host {
+		if !ownPage(r) {
 			http.Error(w, "kb panel: a dismiss comes from the panel's own page", http.StatusForbidden)
 			return
 		}
@@ -117,7 +141,7 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		}
 		http.Redirect(w, r, "/?s="+url.QueryEscape(r.PostFormValue("s")), http.StatusSeeOther)
 	})
-	mux.HandleFunc("GET /tasks", boardPage(store))
+	boardRoutes(mux, store)
 	for _, name := range []string{"panel.css", "panel.js", "tasks.css"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, assets, "assets/"+name)
@@ -127,7 +151,7 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		// Only its own script and style, so that an agent's text the page shows can never run (§7). Not
 		// frame-ancestors: VS Code's Simple Browser shows a page in a frame.
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; "+
-			"connect-src 'self'; form-action 'self'; base-uri 'none'")
+			"img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'") // img: the board's attachments
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Not no-referrer: under it a browser sends `Origin: null` with the page's own dismiss, which is then refused.
 		w.Header().Set("Referrer-Policy", "same-origin")

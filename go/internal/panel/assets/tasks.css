@@ -83,7 +83,7 @@ code, .mono { font: 14px/1.4 var(--mono); overflow-wrap: anywhere }
 .who b { color: var(--ink); font-weight: 600 }
 .files { padding: 4px 16px }
 .files li { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0 }
-.files li + li { border-top: 1px solid var(--line) }
+.box.files > li + li { margin-top: 0; padding-top: 6px }
 .files img { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; background: var(--bg) }
 .files a { color: var(--acc); overflow-wrap: anywhere }
 .files .why { font-size: 14px; color: var(--bad) }
