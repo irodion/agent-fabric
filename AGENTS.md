@@ -8,7 +8,8 @@ Three parts are built: agent notes (`kb note`, `inbox`, `doctor`, `hook` and the
 capture, is built too, with Copilot CLI's and Cursor CLI's own readers, the normalizer, the tracker, the digester, and
 `fabricd`, which runs the last two. The observer's rules run in the digester and keep open loops in `state.db`, with
 `kb loops` and `kb loop close`. `kb mcp`, in Go, serves `list_notes`, `get_page`, `search`, `list_sessions`,
-`catchup` and `open_loops`, with `kb show`, `kb search`, `kb sessions`, `kb catchup` and `kb reindex` as their twins.
+`catchup`, `open_loops`, `list_tasks` and `get_task`, with `kb show`, `kb search`, `kb sessions`, `kb catchup`,
+`kb reindex`, `kb task list` and `kb task show` as their twins.
 `kb hook` is in Go too, the Go port's first step (§6). The live panel, `kb panel`, is in Go as well, with rules only:
 its own process and unit, over fabricd's `state.db`, with the turn-end drafts the digester keeps there (§4.8).
 Task cards' `kb task` is in Go, over a workspace's `tasks/`, with `kb doctor` setting the folder up, and makes a card
@@ -24,8 +25,8 @@ which cite it by section. Read the section before changing what it covers:
 - §4.10: notes, how a note is signed, the hooks, `kb doctor`
 - §4.1: the agentsview pin, its build, the vet gate
 - §4.8: the observer's rules and open loops, `kb loops`
-- §4.12: task cards, `kb task` (the CLI, its setup, cards from loops, status notes as comments and the board built;
-  the MCP tools not yet)
+- §4.12: task cards, `kb task` (all built: the CLI, its setup, cards from loops, status notes as comments, the board
+  and the MCP tools)
 - §7: anything that reaches an agent's prompt or leaves the machine
 - §10: testing in a real agent, and where each agent records what a hook did
 
@@ -178,9 +179,9 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   version of the card it showed), comments (with the checks both callers share) and attaches under a card's lock, and
   opens an attachment for the board, and `safe.go` opens every file through `x/sys/unix`'s `*at` calls with `O_NOFOLLOW` and checks
   what it opened, since an agent can write any file there. `internal/cli/task.go` is the command, and
-  `internal/kbmcp/tasks.go` its reads, which ask the Python `kb` for the folder (`kb paths`) and a write's signature
-  (`kb sign`, which refuses `panel`), and the loop `--from-loop` takes (`kb loopcard`, so `state.db` keeps one
-  reader). `kb doctor` gives each workspace a `tasks` row and puts the folder on the
+  `internal/kbmcp/tasks.go` its reads, which `list_tasks` and `get_task` serve as they are, and which ask the Python
+  `kb` for the folder (`kb paths`) and a write's signature (`kb sign`, which refuses `panel`), and the loop
+  `--from-loop` takes (`kb loopcard`, so `state.db` keeps one reader). `kb doctor` gives each workspace a `tasks` row and puts the folder on the
   sandboxes' write lists with its inbox. The store's tests stage each case the design's reviews named;
   `internal/cli/task_test.go` runs the command with a stand-in `kb`, and `tests/test_task.py` end to end. The
   Python `kb note --task` writes no card itself: it runs `kb-go task comment`, found as `main` finds kb-go.

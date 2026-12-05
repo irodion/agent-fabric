@@ -1110,7 +1110,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 | `kb note --kind K [--ref R]… "text"`, `kb note --resolve <id>` | — | id and path of the new note (CLI only, §4.10) |
 | `kb note --kind status --task <id> "text"` | — | nothing: a comment on the card, by kb-go's writer (CLI only, built, §4.12) |
 | `kb inbox [--project P \| --all-projects] [--since] [--kind] [--all]` | `list_notes(project?, since?, kind?, all?)` | unresolved notes not yet ingested, under an "unchecked" header, between markers (`--all`: resolved ones too) |
-| `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (the CLI built, the tools planned, §4.12) |
+| `kb task list [--status S] [--project P \| --all-projects]`, `kb task show <id>` | `list_tasks(project?, status?, all_projects?)`, `get_task(id)` | task cards with their comments and attachments' names, under the untrusted header, between markers (built, §4.12) |
 | `kb task add\|move\|comment\|attach …` | — | the card's id and its file, and for `attach` the name it stored; `attach` exits 2 on a name that fails the attachment check (CLI only, built, §4.12) |
 | `kb-go hook start\|stop --agent A` | — | the hooks' reminder in agent A's format (CLI only, run by the agents' hooks, §4.10) |
 | `kb ingest`, `kb lint`, `kb prune`, `kb retro`, `kb reindex`, `kb doctor` | — | maintenance (§4.7) |
@@ -1161,7 +1161,9 @@ digest is a `get_page` away. `open_loops`, `kb loops` and `kb loop close` are bu
 loops`, as `list_notes` runs `kb inbox`, so `state.db` has one reader, its writer, until fabricd's port (§6), and
 catchup gives its answer as the project's open loops, or why it couldn't. `kb loops` lists the project's open loops in
 the current folder's workspace, each with its evidence (`--all`: closed and dismissed ones too; `--flags`: the latest
-flags of the rules that open none). `kb loop close` dismisses one. Not yet: the inbox's notes in search (`list_notes`
+flags of the rules that open none). `kb loop close` dismisses one. `list_tasks` and `get_task` are built
+(2026-12-05): each answers what its twin, `kb task list` or `kb task show`, prints, through the same code (§4.12). Not
+yet: the inbox's notes in search (`list_notes`
 lists them), and the trigram table for paths, commands and errors.
 
 Registration (manual, once): Codex `~/.codex/config.toml` `[mcp_servers.kb]`, Cursor `~/.cursor/mcp.json`, VS Code
@@ -1775,6 +1777,11 @@ Reproduced with --count 50.
   that it opens in VS Code's Simple Browser and Cursor's browser tab: a page that frames it could have a tap move a
   card or add a comment, a risk taken for them (§7). The sessions page gains a link to the board and, on each loop, a link to each card made from it, read in
   the loop's own workspace; nothing else on it changes. `[panel] listen` takes a list for a tablet (§4.8).
+- **Built** (2026-12-05): `list_tasks(project?, status?, all_projects?)` and `get_task(id)` in `kb mcp`, read-only.
+  Each answers what its twin prints, `kb task list` or `kb task show`, through the same code in kb-go, so the
+  filters, the default, a card kb can't read or refuses, and the header and markers are the CLI's. Neither makes
+  `tasks/` or takes a card's lock. A filter neither takes is an error, in words that name neither the CLI's options
+  nor the tool's arguments.
 
 ## 5. Processes, ports, locations
 
@@ -2005,7 +2012,7 @@ a write's signature (`kb sign`), as §6 has a Go command do, and `kb doctor`'s `
 second is built too (2026-12-04): `kb task add --from-loop`, without the panel's mark on a loop that has a card,
 which comes with the board. So is the third (2026-12-04): `kb note --kind status --task`, which hands the comment
 to kb-go's `kb task comment`, and the skill's change. The fourth is built too (2026-12-05): the board, with the
-mark.
+mark. So is the last (2026-12-05): `list_tasks` and `get_task`.
 
 **Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too (§11);
 the comparison with the `local` backend, then nightly on it (§10); `kb prune` and `kb retro`.
