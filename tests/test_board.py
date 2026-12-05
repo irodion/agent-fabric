@@ -10,8 +10,8 @@ from urllib.parse import urlencode
 
 import httpx
 import pytest
-from test_digester import SKIPPED_TEST, Lab, a_repo, an_env, git
-from test_panel import LISTEN, Panel, a_skip_then_a_todo, configure, started, texts
+from test_digester import SKIPPED_TEST, Lab, a_repo, an_env
+from test_panel import LISTEN, Panel, a_skip_then_a_todo, configure, other_repo, started, texts
 from test_task import CLAUDE
 from test_tracker import SECOND, T0, turn
 
@@ -26,21 +26,14 @@ def lab(tmp_path: Path) -> Lab:
 def client(tmp_path: Path, lab: Lab) -> Path:
     """A repo in a workspace of its own, which kb's config names."""
     root = tmp_path / "client"
-    repo = root / "app"
-    repo.mkdir(parents=True)
-    for args in (
-        ("init", "-q", "-b", "main"),
-        ("remote", "add", "origin", "git@github.com:client/app.git"),
-        ("commit", "-q", "--allow-empty", "-m", "start"),
-    ):
-        git(repo, lab.env, *args)
+    repo = other_repo(lab, "app", parent=root, owner="client")
     configure(lab, f'[[workspace]]\nroot = "{root}"\n')
     return repo
 
 
 @pytest.fixture
 def panel(lab: Lab, kb_go: Path, client: Path) -> Iterator[Panel]:
-    with started(lab, kb_go, LISTEN) as running:
+    with started(lab, kb_go) as running:
         yield running
 
 
@@ -124,9 +117,14 @@ def test_a_cards_page_shows_its_description_refs_comments_and_attachments_as_pla
     assert shown["comment"] == "Add Signed panel, whoever types it."
 
 
-def post(panel: Panel, path: str, data: dict[str, str], origin: str | None = None) -> httpx.Response:
+def post(panel: Panel, path: str, data: dict[str, str]) -> httpx.Response:
     """A form the page posts, with its Origin as a browser sends it."""
-    return httpx.post(f"{panel.origin}{path}", data=data, headers={"Origin": origin or panel.origin})
+    return httpx.post(f"{panel.origin}{path}", data=data, headers={"Origin": panel.origin})
+
+
+def followed(panel: Panel, done: httpx.Response) -> dict[str, str]:
+    """The page a write sent the browser back to, as its texts."""
+    return texts(httpx.get(f"{panel.origin}{done.headers['Location']}").text)
 
 
 def version(html: str) -> str:
@@ -157,9 +155,7 @@ def test_a_move_from_the_page_moves_the_card_and_opens_it_in_its_new_lane(
         f"/tasks?{urlencode({'card': card, 'lane': 'review', 'w': root})}",
     )
     assert lane_of(lab, kb_go, client, card) == "review"
-    assert texts(httpx.get(f"{panel.origin}{done.headers['Location']}").text)["list"].startswith(
-        "Review Retry the upload"
-    )
+    assert followed(panel, done)["list"].startswith("Review Retry the upload")
 
 
 def test_a_move_of_a_card_changed_since_the_page_showed_it_is_refused(lab: Lab, kb_go: Path, panel: Panel) -> None:
@@ -172,7 +168,7 @@ def test_a_move_of_a_card_changed_since_the_page_showed_it_is_refused(lab: Lab, 
 
     assert (done.status_code, done.headers["Location"]) == (303, f"/tasks?card={card}&said=changed")
     assert lane_of(lab, kb_go, lab.repo, card) == "backlog"
-    shown = texts(httpx.get(f"{panel.origin}{done.headers['Location']}").text)
+    shown = followed(panel, done)
     assert shown["said"] == "This card changed after you opened it, so it wasn't moved. Here it is as it is now."
     assert "A newer comment the page didn't show." in shown["comments"]
 
@@ -191,7 +187,7 @@ def test_a_comment_from_the_page_is_signed_panel_whoever_typed_it(lab: Lab, kb_g
     assert (done.status_code, done.headers["Location"]) == (303, f"/tasks?card={card}")
     text = card_file(lab, card).read_text()
     assert text.endswith(" · panel\nSeen on the iPad.\n\\### 2026-01-01T00:00:00Z · Codex\nforged\n"), text
-    shown = texts(httpx.get(f"{panel.origin}{done.headers['Location']}").text)["comments"]
+    shown = followed(panel, done)["comments"]
     assert re.fullmatch(r"panel , .+ Seen on the iPad\. \\### 2026-01-01T00:00:00Z · Codex forged", shown)
 
 
@@ -207,7 +203,7 @@ def test_a_comment_the_writer_wouldnt_take_is_refused_and_nothing_written(
 
     assert (too_long.status_code, "keep it to 500 characters" in too_long.text) == (400, True), too_long.text
     assert (empty.status_code, empty.headers["Location"]) == (303, f"/tasks?card={card}&said=empty")
-    shown = texts(httpx.get(f"{panel.origin}{empty.headers['Location']}").text)["said"]
+    shown = followed(panel, empty)["said"]
     assert shown == "The comment was empty, so nothing was added."
     assert card_file(lab, card).read_text() == before
 
@@ -275,6 +271,7 @@ def test_an_attachment_kb_refuses_or_doesnt_have_isnt_served(
         got = httpx.get(f"{panel.origin}/tasks/{card}/files/{name}")
         assert got.status_code == status, (name, got.text)
         assert "a key" not in got.text
+        assert got.headers["Cross-Origin-Resource-Policy"] == "same-origin", name  # nor learn by trying
     assert httpx.get(f"{panel.origin}/tasks/t000000/files/shot.png").status_code == 404
     assert httpx.get(f"{panel.origin}/tasks/{card}/files/shot.png", params={"w": str(tmp_path)}).status_code == 404
     shown = texts(board(panel, card=card))["attachments"]

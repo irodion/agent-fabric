@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -24,7 +23,7 @@ func TestAMoveForACardThatChangedSinceItWasReadIsRefused(t *testing.T) {
 	must(t, err)
 	must(t, store.Comment(id, "Codex", "A newer comment the page didn't show.", later))
 
-	if err := store.MoveFrom(id, "doing", shown.Version); !errors.Is(err, tasks.ErrChanged) {
+	if err := store.MoveFrom(id, "doing", shown.Version()); !errors.Is(err, tasks.ErrChanged) {
 		t.Fatalf("err %v, want ErrChanged", err)
 	}
 	if !strings.Contains(read(t, store, id), `status: "todo"`) {
@@ -32,7 +31,7 @@ func TestAMoveForACardThatChangedSinceItWasReadIsRefused(t *testing.T) {
 	}
 	now, err := store.Get(id)
 	must(t, err)
-	must(t, store.MoveFrom(id, "doing", now.Version))
+	must(t, store.MoveFrom(id, "doing", now.Version()))
 	if !strings.Contains(read(t, store, id), `status: "doing"`) {
 		t.Fatal("the card didn't move")
 	}
@@ -46,7 +45,7 @@ func TestAMoveForACardAsReadWithWindowsLineEndingsGoesThrough(t *testing.T) {
 	shown, err := store.Get(id)
 	must(t, err)
 
-	must(t, store.MoveFrom(id, "review", shown.Version))
+	must(t, store.MoveFrom(id, "review", shown.Version()))
 
 	if !strings.Contains(read(t, store, id), `status: "review"`) {
 		t.Fatal("the card didn't move")
@@ -57,14 +56,8 @@ func TestOpenGivesAnAttachmentThatPassesTheChecksAndRefusesEveryOther(t *testing
 	store := newStore(t)
 	id := add(t, store, "a", "todo")
 	folder := filepath.Join(store.Dir, id)
-	secret := filepath.Join(t.TempDir(), "id_ed25519")
-	must(t, os.WriteFile(secret, []byte("key"), 0o600))
-	must(t, os.Symlink(secret, filepath.Join(folder, "linked.png")))
-	must(t, os.Link(secret, filepath.Join(folder, "hard.png")))
-	must(t, syscall.Mkfifo(filepath.Join(folder, "pipe.png"), 0o644))
-	must(t, os.Mkdir(filepath.Join(folder, "sub"), 0o755))
+	oddFiles(t, folder)
 	must(t, os.WriteFile(filepath.Join(folder, ".hidden.png"), []byte("x"), 0o644))
-	must(t, os.WriteFile(filepath.Join(folder, "ok.png"), []byte("png"), 0o644))
 
 	file, err := store.Open(id, "ok.png")
 	must(t, err)

@@ -21,6 +21,12 @@ var imageTypes = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 }
 
+// imageType is the type of image an attachment's name says it is, if it's one the board shows inline.
+func imageType(name string) (string, bool) {
+	kind, ok := imageTypes[strings.ToLower(path.Ext(name))]
+	return kind, ok
+}
+
 // startsAs says whether a file's first bytes are those of its image type.
 func startsAs(kind string, head []byte) bool {
 	switch kind {
@@ -38,14 +44,12 @@ func startsAs(kind string, head []byte) bool {
 
 // attachment serves a card's attachment, `?w=` its workspace. Only a file that passes the store's checks is served,
 // opened once, and its type is read from that file: an image whose first bytes match its name's type shows inline,
-// anything else is a download, never a page (§4.12). The handler's nosniff stands for both.
+// anything else is a download, never a page (§4.12). The handler's nosniff stands for both. Another site's page can't
+// load one, nor learn by trying whether it's there.
 func attachment(store Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		spaces, err := store.spaces()
-		var shown *Space
-		if err == nil {
-			shown, err = space(spaces, r.URL.Query().Get("w"))
-		}
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		shown, err := store.find(r.URL.Query().Get("w"))
 		if err != nil {
 			unserved(w, err, http.StatusInternalServerError)
 			return
@@ -77,7 +81,7 @@ func serve(w http.ResponseWriter, r *http.Request, file *os.File, name string) {
 		http.Error(w, "kb panel: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	kind, image := imageTypes[strings.ToLower(path.Ext(name))]
+	kind, image := imageType(name)
 	if !image || !startsAs(kind, head[:n]) {
 		kind = "application/octet-stream"
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))

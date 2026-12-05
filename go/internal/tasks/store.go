@@ -31,7 +31,6 @@ type Entry struct {
 	Card        *Card
 	Problem     string       // "": none; else "unreadable: …" or "refused: …"
 	Text        string       // the card's file as read, normalized, where it passed the check; only from Get
-	Version     string       // names Text, for a move of the card as it was read (MoveFrom); only from Get
 	Attachments []Attachment // only from Get
 	// AttachmentsProblem is why Attachments may not be all of them: the folder couldn't be listed whole.
 	AttachmentsProblem string
@@ -41,6 +40,9 @@ type Entry struct {
 type Attachment struct {
 	Name, Problem string
 }
+
+// Version names the card's text as Get read it, for a move of the card as it was then (MoveFrom).
+func (e Entry) Version() string { return version(e.Text) }
 
 // Lane is the entry's lane: its card's, or Unsorted where it has none.
 func (e Entry) Lane() string {
@@ -57,6 +59,15 @@ const (
 
 // ErrNoCard is a card id with no folder in the workspace's tasks.
 var ErrNoCard = errors.New("no such card in this workspace")
+
+// notAnID is a name that can't be a card's id, so no card of the workspace has it: ErrNoCard too.
+type notAnID string
+
+func (e notAnID) Error() string {
+	return fmt.Sprintf("%q is no card id: t and 6 hex digits", string(e))
+}
+
+func (e notAnID) Is(target error) bool { return target == ErrNoCard }
 
 // attachmentName is a plain name: no dotfile, no folder, no space (docs/design.md §4.12).
 var attachmentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -121,7 +132,7 @@ func laneIndex(lane string) int {
 // Get reads one card by its id.
 func (s Store) Get(id string) (Entry, error) {
 	if !ValidID(id) {
-		return Entry{}, fmt.Errorf("%q is no card id: t and 6 hex digits", id)
+		return Entry{}, notAnID(id)
 	}
 	root, err := s.root()
 	if err != nil {
@@ -157,7 +168,7 @@ func (s Store) entry(root *os.File, id string, whole bool) (Entry, error) {
 	}
 	entry.Card = &card
 	if whole {
-		entry.Text, entry.Version = text, version(text)
+		entry.Text = text
 		entry.Attachments, entry.AttachmentsProblem = attachments(folder)
 	}
 	return entry, nil
@@ -338,7 +349,7 @@ func (s Store) Comment(id, author, text string, now time.Time) error {
 		if _, rest, _ := split(card); !hasComments(rest) {
 			card += "\n" + Comments + "\n"
 		}
-		heading := "### " + now.UTC().Format(stamp) + " · " + author
+		heading := "### " + now.UTC().Format(stamp) + signedBy + author
 		return card + "\n" + heading + "\n" + Escape(text) + "\n", nil
 	})
 }
@@ -421,7 +432,7 @@ func (s Store) Open(id, name string) (*os.File, error) {
 		return nil, &BadName{Name: name}
 	}
 	if !ValidID(id) {
-		return nil, ErrNoCard
+		return nil, notAnID(id)
 	}
 	root, err := s.root()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -457,7 +468,7 @@ func splitExt(name string) (string, string) {
 // locked runs a write in the card's folder with its lock held, waiting for it no longer than Wait.
 func (s Store) locked(id string, write func(*os.File) error) error {
 	if !ValidID(id) {
-		return fmt.Errorf("%q is no card id: t and 6 hex digits", id)
+		return notAnID(id)
 	}
 	root, err := s.root()
 	if errors.Is(err, fs.ErrNotExist) {

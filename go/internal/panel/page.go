@@ -20,12 +20,12 @@ var boardHTML string
 // boardTemplate is the board, design C (docs/design.md §4.12). A card's text is the agent's: plain text, escaped.
 var boardTemplate = template.Must(template.New("board").Funcs(template.FuncMap{
 	"ago": ago, "link": link, "fileLink": fileLink, "inline": inline, "lanes": func() []string { return tasks.Lanes },
-	"laneLabel": func(lane string) string { return laneLabels[lane] },
+	"laneLabel": func(lane string) string { return laneLabels[lane] }, "maxComment": func() int { return tasks.MaxComment },
 }).Parse(boardHTML))
 
 // render writes a page; a failure halfway is the connection's, so it's only told.
-func render(w io.Writer, page *template.Template, data any) {
-	if err := page.Execute(w, data); err != nil {
+func render(w io.Writer, layout *template.Template, data any) {
+	if err := layout.Execute(w, data); err != nil {
 		fmt.Fprintf(os.Stderr, "kb panel: %v\n", err)
 	}
 }

@@ -19,7 +19,46 @@ const (
 	// Comments is the heading that ends the description: the first line that is exactly it.
 	Comments = "## Comments"
 	stamp    = "2006-01-02T15:04:05Z"
+	// signedBy parts a comment's time from its author in its heading, `### <time> · <author>`.
+	signedBy = " · "
 )
+
+// Comment is one of a card's comments, as its heading names it: a time and an author, else the heading's text as
+// it is.
+type Comment struct {
+	At            time.Time
+	Heading, Text string // Heading: the author, or the whole heading where it isn't kb's; "" before any heading
+}
+
+// SplitComments splits a card's comments at each heading Store.Comment writes; a heading written another way is
+// kept as it is, and text before the first, as a comment of its own.
+func SplitComments(text string) []Comment {
+	var found []Comment
+	for line := range strings.SplitSeq(text, "\n") {
+		if heading, ok := strings.CutPrefix(line, "### "); ok {
+			comment := Comment{Heading: heading}
+			if at, author, ok := strings.Cut(heading, signedBy); ok {
+				if when, err := time.Parse(stamp, at); err == nil {
+					comment = Comment{At: when, Heading: author}
+				}
+			}
+			found = append(found, comment)
+			continue
+		}
+		if len(found) == 0 {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			found = append(found, Comment{})
+		}
+		last := &found[len(found)-1]
+		last.Text += line + "\n"
+	}
+	for i := range found {
+		found[i].Text = strings.TrimSpace(found[i].Text)
+	}
+	return found
+}
 
 // Lanes are the statuses that name a lane, in the board's order; a card whose status names none is Unsorted.
 var Lanes = []string{"backlog", "todo", "doing", "review", "done"}

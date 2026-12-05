@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/irodion/agent-fabric/go/internal/paths"
@@ -38,43 +36,7 @@ var notices = map[string]string{
 // Shown is a card on its page: as read, with its comments one by one.
 type Shown struct {
 	tasks.Entry
-	Comments []Comment
-}
-
-// Comment is one of a card's, as its heading names it: a time and an author, else the heading's text as it is.
-type Comment struct {
-	At            time.Time
-	Heading, Text string // Heading: the author, or the whole heading where it isn't kb's; "" before any heading
-}
-
-// comments splits a card's comments at each heading kb writes, `### <time> · <author>`; a heading written another
-// way is kept as it is, and text before the first, as a comment of its own.
-func comments(text string) []Comment {
-	var found []Comment
-	for line := range strings.SplitSeq(text, "\n") {
-		if heading, ok := strings.CutPrefix(line, "### "); ok {
-			comment := Comment{Heading: heading}
-			if at, author, ok := strings.Cut(heading, " · "); ok {
-				if when, err := time.Parse(time.RFC3339, at); err == nil {
-					comment = Comment{At: when, Heading: author}
-				}
-			}
-			found = append(found, comment)
-			continue
-		}
-		if len(found) == 0 {
-			if strings.TrimSpace(line) == "" {
-				continue
-			}
-			found = append(found, Comment{})
-		}
-		last := &found[len(found)-1]
-		last.Text += line + "\n"
-	}
-	for i := range found {
-		found[i].Text = strings.TrimSpace(found[i].Text)
-	}
-	return found
+	Comments []tasks.Comment
 }
 
 // Space is a workspace on the board, with its cards.
@@ -88,8 +50,8 @@ type Space struct {
 
 // Lane is a lane on the board, with how many of the workspace's cards are in it.
 type Lane struct {
-	Name, Label string
-	Count       int
+	Name  string
+	Count int
 }
 
 var laneLabels = map[string]string{
@@ -129,6 +91,15 @@ func (s Store) spaces() ([]Space, error) {
 	return spaces, nil
 }
 
+// find is the one workspace a request names by its key, as space finds it, without its cards.
+func (s Store) find(key string) (*Space, error) {
+	spaces, err := s.spaces()
+	if err != nil {
+		return nil, err
+	}
+	return space(spaces, key)
+}
+
 // space is the workspace a request names by its key, the default where it names none: matched against kb's config,
 // never taken for a path.
 func space(spaces []Space, key string) (*Space, error) {
@@ -158,19 +129,13 @@ func (s Store) Board(query url.Values, now time.Time) (Board, error) {
 	}
 	board := Board{Now: now, Spaces: spaces, Space: shown, Lane: query.Get("lane"), Said: notices[query.Get("said")]}
 	if id := query.Get("card"); id != "" {
-		if !tasks.ValidID(id) {
-			return Board{}, notFound{"no such card in this workspace"}
-		}
-		entry, err := shown.Store.Get(id)
-		if errors.Is(err, tasks.ErrNoCard) {
-			return Board{}, notFound{"no such card in this workspace"}
-		}
+		entry, err := shown.Store.Get(id) // ErrNoCard for an id that can't be one, too: unserved's 404
 		if err != nil {
 			return Board{}, err
 		}
 		board.Card = &Shown{Entry: entry}
 		if entry.Card != nil {
-			board.Card.Comments = comments(entry.Card.Comments)
+			board.Card.Comments = tasks.SplitComments(entry.Card.Comments)
 		}
 		if board.Lane == "" {
 			board.Lane = entry.Lane()
@@ -182,17 +147,15 @@ func (s Store) Board(query url.Values, now time.Time) (Board, error) {
 	if !slices.Contains(boardLanes, board.Lane) {
 		return Board{}, notFound{"no such lane"}
 	}
-	for _, name := range boardLanes {
-		lane := Lane{Name: name, Label: laneLabels[name]}
-		for _, entry := range shown.Entries {
-			if entry.Lane() == name {
-				lane.Count++
-				if name == board.Lane {
-					board.Cards = append(board.Cards, entry)
-				}
-			}
+	counts := map[string]int{}
+	for _, entry := range shown.Entries {
+		counts[entry.Lane()]++
+		if entry.Lane() == board.Lane {
+			board.Cards = append(board.Cards, entry)
 		}
-		board.Lanes = append(board.Lanes, lane)
+	}
+	for _, name := range boardLanes {
+		board.Lanes = append(board.Lanes, Lane{Name: name, Count: counts[name]})
 	}
 	return board, nil
 }
@@ -267,21 +230,13 @@ func form(w http.ResponseWriter, r *http.Request, store Store, what string) (str
 		http.Error(w, "kb panel: "+what+" comes from the panel's own page", http.StatusForbidden)
 		return "", tasks.Store{}, false
 	}
-	if !tasks.ValidID(r.PathValue("id")) {
-		http.Error(w, "kb panel: no such card in this workspace", http.StatusNotFound)
-		return "", tasks.Store{}, false
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "kb panel: "+err.Error(), http.StatusBadRequest)
 		return "", tasks.Store{}, false
 	}
 	key := r.PostFormValue("w")
-	spaces, err := store.spaces()
-	var shown *Space
-	if err == nil {
-		shown, err = space(spaces, key)
-	}
+	shown, err := store.find(key)
 	if err != nil {
 		unserved(w, err, http.StatusInternalServerError)
 		return "", tasks.Store{}, false
@@ -326,6 +281,6 @@ func fileLink(key, card, name string) string {
 
 // inline says whether the board shows an attachment as an image: by its name, as the file it serves is checked again.
 func inline(name string) bool {
-	_, ok := imageTypes[strings.ToLower(path.Ext(name))]
+	_, ok := imageType(name)
 	return ok
 }

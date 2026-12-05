@@ -11,11 +11,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -62,15 +60,12 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 		listeners = append(listeners, listener)
 	}
 	ending := make(chan struct{})
-	var end sync.Once
 	store := Store{Path: db, Env: env}
 	servers := make([]*http.Server, 0, len(listeners))
 	for _, listener := range listeners {
 		// Each address answers to its own names: a request can't name one address's host at another's.
 		handler := Handler(store, names(settings, listener.Addr()), ending)
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
-		// the event streams end, or a stop would wait for them
-		server.RegisterOnShutdown(func() { end.Do(func() { close(ending) }) })
 		servers = append(servers, server)
 		fmt.Fprintf(stderr, "kb panel: serving http://%s/\n", listener.Addr())
 	}
@@ -88,6 +83,7 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 	}
 	waiting, done := context.WithTimeout(context.Background(), 5*time.Second)
 	defer done()
+	close(ending) // the event streams end, or a stop would wait for them
 	for _, server := range servers {
 		if err := server.Shutdown(waiting); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			fmt.Fprintf(stderr, "kb panel: %v\n", err)
@@ -116,9 +112,7 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := page.Execute(w, view); err != nil {
-			fmt.Fprintf(os.Stderr, "kb panel: %v\n", err)
-		}
+		render(w, page, view)
 	})
 	mux.HandleFunc("POST /loops/{id}/dismiss", func(w http.ResponseWriter, r *http.Request) {
 		if !ownPage(r) {
@@ -153,9 +147,6 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		// show a page in a frame, the board's too (§4.12).
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; "+
 			"img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'")
-		if strings.HasPrefix(r.URL.Path, "/tasks/") { // an attachment loads on the panel's own pages alone
-			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Not no-referrer: under it a browser sends `Origin: null` with the page's own dismiss, which is then refused.
 		w.Header().Set("Referrer-Policy", "same-origin")

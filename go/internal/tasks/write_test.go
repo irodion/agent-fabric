@@ -241,19 +241,11 @@ func TestLinkedAndOddAttachmentsAreRefusedAndFoldersAndDotfilesArentAttachments(
 	store := newStore(t)
 	id := add(t, store, "a", "todo")
 	folder := filepath.Join(store.Dir, id)
-	secret := filepath.Join(t.TempDir(), "id_ed25519")
-	if err := os.WriteFile(secret, []byte("key"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	must(t, os.Symlink(secret, filepath.Join(folder, "linked.png")))
-	must(t, os.Link(secret, filepath.Join(folder, "hard.png")))
+	oddFiles(t, folder)
 	// a dedup tool linking two attachments in place
 	must(t, os.WriteFile(filepath.Join(folder, "one.png"), []byte("same"), 0o644))
 	must(t, os.Link(filepath.Join(folder, "one.png"), filepath.Join(folder, "two.png")))
-	must(t, syscall.Mkfifo(filepath.Join(folder, "pipe.png"), 0o644))
-	must(t, os.Mkdir(filepath.Join(folder, "sub"), 0o755))
 	must(t, os.WriteFile(filepath.Join(folder, ".card.md.0123.tmp"), []byte("a crash's leftover"), 0o644))
-	must(t, os.WriteFile(filepath.Join(folder, "ok.png"), []byte("png"), 0o644))
 	done := make(chan tasks.Entry)
 	go func() { entry, _ := store.Get(id); done <- entry }()
 	var entry tasks.Entry
