@@ -87,7 +87,7 @@ class Digester:
         self._feeds = {feed.name: feed for feed in feeds}
         self._env = env
         self._gate_said: str | None = None  # why gitleaks couldn't scan, logged once
-        self._index_said: str | None = None  # why the last update of a search index failed, logged once
+        self._index_said: dict[Workspace, str | None] = {}  # why each workspace's index last failed, logged once
 
     def step(self, now: datetime) -> list[writer.Written]:
         """Follow the changes recorded since the last step, then write what's due."""
@@ -271,9 +271,9 @@ class Digester:
         in an agent's sandbox (§4.9). A failure leaves every digest as written, and is logged once a reason: the next
         write, or a search outside a sandbox, catches the index up."""
         why = searchindex.update(workspace, self._env)
-        if why is not None and why != self._index_said:
+        if why is not None and why != self._index_said.get(workspace):
             log.warning("the search index %s wasn't brought up to date: %s", workspace.index(self._env), why)
-        self._index_said = why
+        self._index_said[workspace] = why
 
     def _write(self, row: sqlite3.Row, now: datetime) -> tuple[Workspace, writer.Written] | None:
         session_id = row["session_id"]

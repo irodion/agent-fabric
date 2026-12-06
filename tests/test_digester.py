@@ -191,6 +191,32 @@ def test_an_index_that_cant_be_brought_up_to_date_leaves_each_digest_written_and
     assert "database is locked" in logged.message
 
 
+def test_one_workspaces_index_that_cant_be_brought_up_to_date_is_logged_once_beside_anothers_that_can(
+    lab: Lab, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "root"
+    (root / "notes").mkdir(parents=True)
+    config = Path(lab.env["HOME"]) / ".config" / "agent-fabric" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f'[[workspace]]\nroot = "{root}"\n')
+    # The default workspace's index can't be brought up to date; the root's, in kb's data under workspaces/, can.
+    locked = "case $2 in */workspaces/*) exit 0 ;; esac\necho 'kb index: database is locked' >&2\nexit 1\n"
+    a_stub(uv_bin_dir(lab.env), "kb-go", f"#!/bin/sh\n{locked}")
+    lab.source.add("s2", cwd=str(root / "notes"))
+    turn(lab.source, "s2", T0)
+    a_session(lab)
+
+    with caplog.at_level(logging.WARNING, logger="agent_fabric.digester"):
+        assert len(lab.step(LATER)) == 2
+        for session in ("s1", "s2"):
+            turn(lab.source, session, LATER + MINUTE, prompt="again")
+        lab.step(LATER + MINUTE + 10 * SECOND)
+        assert len(lab.step(LATER + IDLE + 3 * MINUTE)) == 2
+
+    [logged] = caplog.records  # the default workspace's reason, logged once
+    assert "database is locked" in logged.message
+
+
 def test_nothing_is_written_before_a_session_finalizes(lab: Lab) -> None:
     allow(lab.env)
     a_session(lab)
