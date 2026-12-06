@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/irodion/agent-fabric/go/internal/index"
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
 )
 
@@ -84,6 +85,10 @@ func Run(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 		if err == nil {
 			out = "kb reindex: " + out + "\n"
 		}
+	case len(args) >= 3 && args[0] == "index":
+		// The writers' alone, so no usage line: fabricd's digester and kb ingest name the index and its page folders,
+		// as kb paths does, after they write (docs/design.md §4.9).
+		err = index.Update(args[1], args[2:])
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2

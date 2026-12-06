@@ -113,7 +113,8 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   `ClaudeBackend`, by the workspace's `backend`. `decisions.py` turns answers into one action, `evidence.py` reads a
   note's refs and the digest of the session it was left in (from the wiki's `main`, matched by the session id the note
   carries), `secretgate.py` redacts and scans, `pages.py` is the page format and `manifests.py` records what each
-  branch took. `lint.py` is `kb lint`, and ingest runs it too. A digest is evidence only, never a claim (§4.7).
+  branch took. `lint.py` is `kb lint`, and ingest runs it too. A digest is evidence only, never a claim (§4.7). After
+  each run but a dry one, `searchindex.update` brings the workspace's search index up to date (§4.9).
 - **`kb doctor`.** `doctor.py` gathers one `report.Row` per check, with `sandboxes.py` and `hookfiles.py` covering the
   agents' settings, `timer.py` the systemd units that run `kb ingest` daily, `fabricd_unit.py` fabricd's and
   `agentsview_unit.py` agentsview's (a probe picks a user or a system unit), and
@@ -147,7 +148,8 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   `writer.write` redacts a digest and puts it in its workspace's wiki, quarantine or local folder by §4.5's allow
   list and gitleaks; it commits in the wiki's own checkout, the user's too, only while that is clean on `main`.
   `digester.Digester` follows the tracker's changes from its own place in `state.db`: snapshots at a session's start
-  and turn ends, and its digest written at each finalization, retried while it can't be.
+  and turn ends, and its digest written at each finalization, retried while it can't be. A step that wrote digests
+  then brings each of their workspaces' search index up to date (`searchindex.update`, §4.9).
 - **Rules and loops.** `rules.flags` is §4.8's rules but `docs-drift`, which `rules.docs_drift` gives for a
   session's end; each is a pure function of a session's events and its snapshot's diff (with its untracked files,
   `snapshot.with_untracked`), given a reader for the checkout's files (`snapshot.read_file`, which follows no link)
@@ -159,7 +161,8 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   and `kb` hands it the commands in `cli.GO_COMMANDS` by exec, the `kb-go` beside it first. `internal/kbmcp` is `kb
   mcp` (§4.9); what Go doesn't read yet it asks the Python `kb` beside `kb-go`, so `list_notes` is `kb inbox`, and a
   workspace's folders come from `kb paths`. `internal/pages` is a workspace's page layout, which `get_page` and the
-  search index both read through; `internal/index` is that index, `index.db`, which each search brings up to date. Its
+  search index both read through; `internal/index` is that index, `index.db`, which each search brings up to date,
+  and so does `kb-go index`, which the writers run with the paths `kb paths` would give, as kb hands it no command. Its
   tests call each tool through an MCP client over the SDK's in-memory transport, with a stand-in `kb`, and
   `cmd/kb-go`'s test runs the test binary as `kb-go` over stdio. `hook` runs first in `main`, before anything that can
   fail; `internal/paths`, `gitinfo`, `workspace` and `notes` read paths, git, the `[[workspace]]` roots and notes as

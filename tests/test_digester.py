@@ -17,15 +17,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import GITLEAKS, a_stub
+from conftest import GITLEAKS, a_stub, install_kb_go, read_only
 from test_loops import listed
 from test_tracker import MINUTE, SECOND, T0, Source, feed, shell, turn
 
 from agent_fabric import cli, snapshot
 from agent_fabric.capture import Transcript
 from agent_fabric.digester import BATCH, RETRY, Digester, run
-from agent_fabric.paths import state_db
+from agent_fabric.paths import index_db, state_db, uv_bin_dir
 from agent_fabric.tracker import IDLE, Tracker, connect
+from agent_fabric.workspaces import Workspace
 from agent_fabric.writer import Written
 
 PROJECT = "github.com/me/proj"
@@ -142,6 +143,52 @@ def test_a_project_not_allowed_gets_a_local_digest(lab: Lab) -> None:
 
     assert written.where == "local"
     assert "retry.py" in written.path.read_text()
+
+
+def in_repo(kb_go: Path, lab: Lab, *argv: str) -> subprocess.CompletedProcess[str]:
+    """A kb-go command in the session's repo, as an agent there runs it."""
+    return subprocess.run([kb_go, *argv], cwd=lab.repo, env=lab.env, capture_output=True, text=True, check=False)
+
+
+def test_a_committed_digest_is_listed_where_the_index_cant_be_written(lab: Lab, kb_go: Path) -> None:
+    # As from an agent's sandbox, with no search run outside it first: the digester kept the index current
+    # (docs/design.md §4.9).
+    allow(lab.env)
+    install_kb_go(lab.env, kb_go)
+    a_session(lab)
+    [written] = lab.step(LATER)
+    assert written.where == "wiki"
+
+    with read_only(index_db(lab.env).parent):
+        sessions = in_repo(kb_go, lab, "sessions")
+        catchup = in_repo(kb_go, lab, "catchup")
+
+    digest = "raw/sessions/github.com/me/proj/2026/11/2026-11-20-claude-s1.md"
+    assert sessions.returncode == 0, sessions.stderr
+    assert f"\n{digest}\n" in sessions.stdout
+    assert catchup.returncode == 0, catchup.stderr
+    last = catchup.stdout.partition("## Last sessions\n")[2].partition("## Project page")[0]
+    assert f"\n{digest}\n" in last
+
+
+def test_an_index_that_cant_be_brought_up_to_date_leaves_each_digest_written_and_is_logged_once(
+    lab: Lab, caplog: pytest.LogCaptureFixture
+) -> None:
+    allow(lab.env)
+    a_stub(uv_bin_dir(lab.env), "kb-go", "#!/bin/sh\necho 'kb index: database is locked' >&2\nexit 1\n")
+    a_session(lab)
+
+    with caplog.at_level(logging.WARNING, logger="agent_fabric.digester"):
+        [written] = lab.step(LATER)
+        turn(lab.source, "s1", LATER + MINUTE, prompt="again")
+        lab.step(LATER + MINUTE + 10 * SECOND)
+        [again] = lab.step(LATER + IDLE + 3 * MINUTE)
+
+    assert written.committed
+    assert again.committed
+    assert "revision: 2" in again.path.read_text()
+    [logged] = caplog.records  # the same reason, logged once
+    assert "database is locked" in logged.message
 
 
 def test_nothing_is_written_before_a_session_finalizes(lab: Lab) -> None:
@@ -409,7 +456,7 @@ def test_one_digest_whose_bookkeeping_fails_leaves_the_others(lab: Lab, monkeypa
     a_session(lab)
     write = Digester._write
 
-    def locked(self: Digester, row: sqlite3.Row, now: datetime) -> Written | None:
+    def locked(self: Digester, row: sqlite3.Row, now: datetime) -> tuple[Workspace, Written] | None:
         if row["session_id"] == "s1":
             raise sqlite3.OperationalError("database is locked")
         return write(self, row, now)

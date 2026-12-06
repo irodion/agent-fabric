@@ -168,6 +168,56 @@ func TestKbReindexWhereTheIndexCantBeWrittenSaysWhereToRunIt(t *testing.T) {
 	}
 }
 
+func TestKbGoIndexKeepsTheIndexCurrentForAReaderThatCantWriteIt(t *testing.T) {
+	// The writers' command, fabricd's digester's and kb ingest's, given the index and the page folders, as an agent's
+	// sandbox then reads the index as it stands (docs/design.md §4.9).
+	ctx := workspace(t)
+	index := filepath.Join(ctx.Cwd, "data", "index.db") // none yet, nor its folder
+	run := func() {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := cli.Run([]string{"index", index, ctx.Cwd}, ctx, &stdout, &stderr); code != 0 || stdout.Len() > 0 || stderr.Len() > 0 {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+		}
+	}
+	run()
+	if err := os.WriteFile(filepath.Join(ctx.Cwd, "wiki", "projects", "b.md"), []byte("# B\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(ctx.Cwd, "wiki", "projects", "a.md")); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if err := os.Chmod(index, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(index), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(index), 0o755) })
+	kb := filepath.Join(ctx.Cwd, "kb") // whose kb paths names that index
+	paths := `{"pages": ["` + ctx.Cwd + `"], "index": "` + index + `"}`
+	if err := os.WriteFile(kb, []byte("#!/bin/sh\necho '"+paths+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for word, want := range map[string]string{"B": "wiki/projects/b.md", "A": ""} {
+		var stdout, stderr bytes.Buffer
+		code := cli.Run([]string{"search", word}, ctx, &stdout, &stderr)
+		if found := stdout.String(); code != 0 || (want == "" && found != "") || !strings.Contains(found, want) {
+			t.Fatalf("search %s: exit %d, stdout %q, stderr %q", word, code, found, stderr.String())
+		}
+	}
+}
+
+func TestKbGoIndexWithoutAnIndexAndAFolderIsAUsageError(t *testing.T) {
+	for _, args := range [][]string{{"index"}, {"index", "/tmp/index.db"}} {
+		var stderr bytes.Buffer
+		if code := cli.Run(args, kbmcp.Context{}, io.Discard, &stderr); code != 2 || stderr.Len() == 0 {
+			t.Errorf("%v: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+}
+
 func TestKbSessionsPrintsWhatListSessionsGivesWithItsOptions(t *testing.T) {
 	ctx := workspace(t)
 	digest := "---\nschema: \"fabric.digest/1\"\nagent: \"codex\"\ntime: {start: \"2026-11-26T14:00:00Z\", end: " +

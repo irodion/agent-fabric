@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
-from agent_fabric import digest, normalize, rules, snapshot, writer
+from agent_fabric import digest, normalize, rules, searchindex, snapshot, writer
 from agent_fabric.capture import CaptureError, Message, SessionMeta
 from agent_fabric.config import read_config
 from agent_fabric.loops import Flag, Loops, Seen
@@ -87,6 +87,7 @@ class Digester:
         self._feeds = {feed.name: feed for feed in feeds}
         self._env = env
         self._gate_said: str | None = None  # why gitleaks couldn't scan, logged once
+        self._index_said: str | None = None  # why the last update of a search index failed, logged once
 
     def step(self, now: datetime) -> list[writer.Written]:
         """Follow the changes recorded since the last step, then write what's due."""
@@ -98,12 +99,17 @@ class Digester:
         except Exception:  # as on a database locked too long: the next step tries again
             log.exception("pruning the drafts failed")
         found = []
+        wrote: dict[Workspace, None] = {}
         for row in self._due(now):
             try:
-                if (written := self._write(row, now)) is not None:
+                if (done := self._write(row, now)) is not None:
+                    workspace, written = done
                     found.append(written)
+                    wrote[workspace] = None
             except Exception:  # its bookkeeping failed, as on a database locked too long: the others go on
                 log.exception("digest of %s failed", row["session_id"])
+        for workspace in wrote:
+            self._index(workspace)
         return found
 
     def close(self) -> None:
@@ -260,7 +266,16 @@ class Digester:
             )
         )
 
-    def _write(self, row: sqlite3.Row, now: datetime) -> writer.Written | None:
+    def _index(self, workspace: Workspace) -> None:
+        """Its search index brought up to date with the digests just written, for a search that can't write it, as
+        in an agent's sandbox (§4.9). A failure leaves every digest as written, and is logged once a reason: the next
+        write, or a search outside a sandbox, catches the index up."""
+        why = searchindex.update(workspace, self._env)
+        if why is not None and why != self._index_said:
+            log.warning("the search index %s wasn't brought up to date: %s", workspace.index(self._env), why)
+        self._index_said = why
+
+    def _write(self, row: sqlite3.Row, now: datetime) -> tuple[Workspace, writer.Written] | None:
         session_id = row["session_id"]
         session = self._tracker.session(session_id)
         if session is not None and session.state == "active":
@@ -299,7 +314,7 @@ class Digester:
             return None
         self._done(session_id)
         log.info("digest of %s: %s %s", session_id, written.where, written.path)
-        return written
+        return workspace, written
 
     def _draft(self, session_id: str, ended: datetime) -> None:
         """The draft digest at the turn end at `ended`, for the panel (§4.3): only while the session is active, so a

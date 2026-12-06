@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_fabric.config import BAD_CONFIG, LOCKED, Config, fabricd_settings, panel_settings
-from agent_fabric.paths import config_file, expand, tilde, units_dir, uv_bin_dir, uv_tool_dir
+from agent_fabric.paths import config_file, expand, installed_kb_go, tilde, units_dir, uv_tool_dir
 from agent_fabric.report import Row
 from agent_fabric.timer import (
     BASE_PATH,
@@ -59,11 +59,6 @@ class Service:
 def installed_fabricd(env: Mapping[str, str]) -> Path:
     """The fabricd scripts/install.sh installs beside kb, which the unit runs: not a virtualenv's."""
     return uv_tool_dir(env) / "agent-fabric" / "bin" / "fabricd"
-
-
-def installed_kb_go(env: Mapping[str, str]) -> Path:
-    """The kb-go scripts/install.sh builds beside kb, which the panel's unit runs."""
-    return uv_bin_dir(env) / "kb-go"
 
 
 def _path(env: Mapping[str, str], tools: tuple[str, ...]) -> str:
