@@ -170,9 +170,10 @@ def _of_allowed(name: str, head: list[str], allowed: tuple[str, ...]) -> bool:
     it, encoded and then redacted. Either alone can match another project, which a digest of a project that left the
     list would reach the model by: two ids can share a folder, and two can redact alike, as two users' homes do.
 
-    Both together are exact for an id named by a remote, which both keep whole. Two ids named by their folders can
-    still pass as one where they differ only in what both drop, such as `/home/bob/x` and `/home/bob-/x`: the digest
-    keeps no exact id to tell them apart (§4.7, decided 2026-12-06)."""
+    Both together are exact for an id both keep whole, as a hosted remote's (`github.com/me/repo`) is. Two ids that
+    differ only in what both drop can still pass as one, such as `/home/bob/x` and `/home/bob-/x`, whether named by
+    their folders or by a local remote's path: the digest keeps no exact id to tell them apart (§4.7, decided
+    2026-12-06)."""
     return any(
         f"{PurePosixPath(name).parents[2]}/" == sessions_folder(project)  # `<folder>/<yyyy>/<mm>/<file>`
         and redact(f"project: {flow(project)}") in head
