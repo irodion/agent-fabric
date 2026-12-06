@@ -268,8 +268,8 @@ class Digester:
 
     def _index(self, workspace: Workspace) -> None:
         """Its search index brought up to date with the digests just written, for a search that can't write it, as
-        in an agent's sandbox (§4.9). A failure leaves every digest as written, and is logged once a reason: the next
-        write, or a search outside a sandbox, catches the index up."""
+        in an agent's sandbox (§4.9). A failure leaves every digest as written, and is logged once a reason for each
+        workspace: the next write, or a search outside a sandbox, catches the index up."""
         why = searchindex.update(workspace, self._env)
         if why is not None and why != self._index_said.get(workspace):
             log.warning("the search index %s wasn't brought up to date: %s", workspace.index(self._env), why)

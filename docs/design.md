@@ -1170,7 +1170,8 @@ takes a local copy away; and `kb ingest` after each run but a dry one, whatever 
 run is the first of kb's to see an ingest branch merged by hand. Both run the installed kb-go's `index`, the catch-up
 a search runs, given the index and the page folders `kb paths` names; with no kb-go installed there's no search to
 keep current. A failure leaves the digest or the run as it went: the digester logs it once a reason for each
-workspace, ingest says so in its last line, and the next write, or a search outside a sandbox, catches the index up. A
+workspace, ingest says so in its last line, unless the run stopped and says only why, and the next write, or a search
+outside a sandbox, catches the index up. Ingest updates the index after its lock, and not once interrupted. A
 page merged by hand reaches a sandbox's search with the next digest written in its workspace or the next ingest run,
 whichever comes first, as no hook watches the merge (Rodion, 2026-12-06). `list_sessions` and `kb sessions` are built
 too (2026-11-27), over two more tables, `sessions` and `files`, filled from each digest's front matter as the index

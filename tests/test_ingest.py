@@ -279,6 +279,42 @@ def test_a_run_stopped_partway_still_keeps_the_index_current_with_a_merged_branc
     assert f"\n{PAGE}\n" in found.stdout
 
 
+def test_the_index_is_brought_up_to_date_once_the_run_lets_go_of_its_lock(lab: Lab) -> None:
+    # So a timer's run that starts meanwhile isn't refused as busy.
+    env = {"HOME": str(lab.kb.home), **lab.kb.env}
+    lock = Workspace(None).lock(env)
+    takes_the_lock = (
+        "#!/usr/bin/env python3\nimport fcntl, sys\n"
+        f"with open({str(lock)!r}, 'a') as held:\n"
+        "    try:\n        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+        "    except OSError:\n        sys.exit('kb index: the ingest lock is held')\n"
+    )
+    a_stub(uv_bin_dir(env), "kb-go", takes_the_lock)
+    three_notes(lab)
+
+    result = lab.kb("ingest")
+
+    assert result.exit_code == 0, result.stderr
+    assert "search index" not in result.stdout
+
+
+def test_a_run_interrupted_stops_at_once_without_the_index(lab: Lab) -> None:
+    env = {"HOME": str(lab.kb.home), **lab.kb.env}
+    ran = lab.kb.home / "kb-go ran"
+    a_stub(uv_bin_dir(env), "kb-go", f"#!/bin/sh\ntouch '{ran}'\n")
+    three_notes(lab)
+
+    class Interrupted(FakeBackend):
+        def answer(self, state: str, questions: list[Question]) -> object:
+            raise KeyboardInterrupt  # as Ctrl-C while the model is asked
+
+    lab.kb.backend = Interrupted()
+
+    with pytest.raises(KeyboardInterrupt):
+        lab.kb("ingest")
+    assert not ran.exists()
+
+
 def test_an_index_that_cant_be_brought_up_to_date_leaves_the_run_as_it_went_and_says_so(lab: Lab) -> None:
     env = {"HOME": str(lab.kb.home), **lab.kb.env}
     a_stub(uv_bin_dir(env), "kb-go", "#!/bin/sh\necho 'kb index: database is locked' >&2\nexit 1\n")
