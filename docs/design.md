@@ -723,10 +723,11 @@ small local model can run the same job as a hosted one: the move changes one set
    project still on the allow list counts: one stays in the wiki after its project leaves the list, but goes to no
    model. It must be both in that project's folder and name it in its front matter as the writer wrote it, encoded
    and redacted, since either alone can match another project: two ids can share a folder, as `name_part` makes it,
-   and two can redact alike, as two users' homes do. Together they're exact for a project named by its remote. Two
-   named by their folders that differ only in what both forms drop, such as `/home/bob/x` and `/home/bob-/x`, still
-   pass as one: the digest keeps no exact id, and three review rounds each found a collision in a check built from
-   those forms, so the limit stands (decided 2026-12-06). `get_page` serves wiki digests with no such check (§4.9).
+   and two can redact alike, as two users' homes do. Together they're exact for an id both forms keep whole, as a
+   hosted remote's is (`github.com/me/repo`). Two ids that differ only in what both drop, such as `/home/bob/x` and
+   `/home/bob-/x`, named by their folders or by a local remote's path, still pass as one: the digest keeps no exact
+   id, and three review rounds each found a collision in a check built from those forms, so the limit stands
+   (decided 2026-12-06). `get_page` serves wiki digests with no such check (§4.9).
    It's redacted and scanned whole like a file, and one gitleaks flags is withheld, named on the review list, and not
    named by the claim, as it checked nothing. The
    model sees it whole up to 20,000 characters, which covers most digests, and otherwise its first and last 10,000,
@@ -1904,8 +1905,8 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   the digest of the session each was left in, prompts verbatim, to the model's vendor, after the input gate (§4.7).
   Refs are read only from git objects of the note's own project, and a digest only from the wiki's, of a project still
   allowed, so a note can't get `~/.ssh` or an untracked file sent. A note's session id is the agent's to set, as its
-  signature is, so a note can name any session whose digest that check lets through, which for two projects named by
-  their folders can be one no longer allowed (§4.7). The `local` backend sends nothing off the machine.
+  signature is, so a note can name any session whose digest that check lets through, which for two ids alike but for
+  what a folder name and redaction drop, such as two holding a home folder, can be one no longer allowed (§4.7). The `local` backend sends nothing off the machine.
 - Task cards (§4.12) are untrusted in the same way as notes: agents write them, and can write a card's file
   directly, past `kb`'s signatures and escaping. `kb` gives their text to an agent only through `kb task list`,
   `kb task show`, `list_tasks` and `get_task`, printed as notes are (§4.9), though an agent can also read the folder
