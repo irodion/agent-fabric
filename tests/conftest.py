@@ -6,7 +6,7 @@ import json
 import os
 import stat
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +18,7 @@ from agent_fabric import agentsview_unit
 from agent_fabric.backends import Backend, Question
 from agent_fabric.cli import GO_COMMANDS, Result, run_in
 from agent_fabric.context import Context
+from agent_fabric.paths import uv_bin_dir
 
 PROJECT = "github.com/me/proj"
 PAGE = f"wiki/projects/{PROJECT}.md"
@@ -159,6 +160,31 @@ def kb_go(tmp_path_factory: pytest.TempPathFactory) -> Path:
     source = Path(agent_fabric.__file__).parents[2] / "go"
     subprocess.run(["go", "build", "-o", str(binary), "./cmd/kb-go"], cwd=source, env=go_env(source), check=True)
     return binary
+
+
+def install_kb_go(env: Mapping[str, str], binary: Path) -> None:
+    """The kb-go under test where scripts/install.sh builds it, beside kb, which the writers run to keep the search
+    index current (docs/design.md §4.9)."""
+    folder = uv_bin_dir(env)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "kb-go").symlink_to(binary)
+
+
+@contextlib.contextmanager
+def read_only(data: Path) -> Iterator[None]:
+    """kb's data folder as an agent's sandbox has it: its search index, where there's one, and the folder can't be
+    written."""
+    index = data / "index.db"
+    indexed = index.exists()
+    if indexed:
+        index.chmod(0o444)
+    data.chmod(0o555)
+    try:
+        yield
+    finally:
+        data.chmod(0o755)
+        if indexed:
+            index.chmod(0o644)
 
 
 def go_env(source: Path) -> dict[str, str]:

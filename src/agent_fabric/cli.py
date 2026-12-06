@@ -149,9 +149,8 @@ def _paths(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
     """`kb paths`: the folders a page's path is read in for kb-go, the workspace's local digests first, then its wiki,
     and its search index, so that which workspace a folder is in has one reader until the port reaches it
     (docs/design.md §4.9, §6)."""
-    pages = [str(workspace.local(ctx.env)), str(workspace.wiki(ctx.env))]
     found: dict[str, object] = {
-        "pages": pages,
+        "pages": [str(folder) for folder in workspace.pages(ctx.env)],
         "index": str(workspace.index(ctx.env)),
         "tasks": str(workspace.tasks(ctx.env)),
     }

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from conftest import BRANCH, LEAK, PAGE, PROJECT, FakeBackend, Kb, Lab
+from conftest import BRANCH, LEAK, PAGE, PROJECT, FakeBackend, Kb, Lab, a_stub, install_kb_go, read_only
 from test_digest import T0, message, meta
 
 from agent_fabric.backends import BackendError, InvalidAnswer, Question
@@ -17,7 +17,7 @@ from agent_fabric.digest import render
 from agent_fabric.frontmatter import line
 from agent_fabric.inbox import Inbox
 from agent_fabric.notes import Note, parse
-from agent_fabric.paths import config_file
+from agent_fabric.paths import config_file, index_db, uv_bin_dir
 from agent_fabric.wikirepo import Git, GitError
 from agent_fabric.workspaces import Workspace
 from agent_fabric.writer import Digest, write
@@ -243,6 +243,36 @@ def test_after_the_merge_a_filed_note_moves_to_done_and_the_next_run_starts_a_ne
     extra = [lab.leave("gotcha", f"new trap number {n}") for n in range(3)]
     assert lab.kb("ingest").exit_code == 0
     assert set(lab.manifest("ingest/2026-11-01", "2026-11-01")["outcomes"]) == set(extra)  # type: ignore[call-overload]
+
+
+def test_a_page_filed_on_a_merged_branch_is_found_where_the_index_cant_be_written(lab: Lab) -> None:
+    # The run after the merge is the first of kb's to see it, and keeps the index current for a search from an
+    # agent's sandbox, with none run outside it first (docs/design.md §4.9).
+    env = {"HOME": str(lab.kb.home), **lab.kb.env}
+    install_kb_go(env, lab.kb.kb_go)
+    three_notes(lab)
+    assert lab.kb("ingest").exit_code == 0
+    lab.merge()
+
+    assert lab.kb("ingest").exit_code == 0
+
+    with read_only(index_db(env).parent):
+        found = lab.kb("search", "sandbox")
+    assert found.exit_code == 0, found.stderr
+    assert f"\n{PAGE}\n" in found.stdout
+
+
+def test_an_index_that_cant_be_brought_up_to_date_leaves_the_run_as_it_went_and_says_so(lab: Lab) -> None:
+    env = {"HOME": str(lab.kb.home), **lab.kb.env}
+    a_stub(uv_bin_dir(env), "kb-go", "#!/bin/sh\necho 'kb index: database is locked' >&2\nexit 1\n")
+    three_notes(lab)
+
+    result = lab.kb("ingest")
+
+    assert result.exit_code == 0, result.stderr
+    assert "uv needs --cache-dir in the sandbox\n" in lab.show(BRANCH, PAGE)
+    said = "kb ingest: the search index wasn't brought up to date: kb index: database is locked\n"
+    assert result.stdout.endswith(f"\n{said}")
 
 
 def test_a_run_on_the_day_of_a_merged_branch_starts_over_from_main(lab: Lab) -> None:

@@ -130,6 +130,17 @@ func reader(file string, folders []string) (*sql.DB, error) {
 	return db, err
 }
 
+// Update brings the index at `file` up to date with the page folders, as a search does before it reads, making it
+// where there's none: for the writers, fabricd's digester and kb ingest, so that a search where the index can't be
+// written, as in an agent's sandbox, reads it current (docs/design.md §4.9).
+func Update(file string, folders []string) error {
+	db, err := current(file, folders)
+	if err != nil {
+		return err
+	}
+	return db.Close()
+}
+
 // Rebuild builds the index at `file` again from the page folders, and gives how many pages it holds. An index of this
 // version is emptied and filled again in one transaction, in place: a file moved over one that another search is
 // writing would take that search's journal for its own and roll it back into the new file. Only a file of another

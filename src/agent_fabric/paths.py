@@ -73,6 +73,12 @@ def uv_bin_dir(env: Mapping[str, str]) -> Path:
     return _data_home(env).parent / "bin"
 
 
+def installed_kb_go(env: Mapping[str, str]) -> Path:
+    """The kb-go scripts/install.sh builds beside kb, which the panel's unit runs, and the writers, to keep the search
+    index current (docs/design.md §4.9)."""
+    return uv_bin_dir(env) / "kb-go"
+
+
 def config_file(env: Mapping[str, str]) -> Path:
     """kb's own settings (docs/design.md §5)."""
     config_home = Path(env.get("XDG_CONFIG_HOME") or "")

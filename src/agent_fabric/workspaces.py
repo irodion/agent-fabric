@@ -52,6 +52,11 @@ class Workspace:
         """Its search index (docs/design.md §4.9), in kb's data, as its local digests are."""
         return index_db(env) if self.root is None else workspace_data(self.root, env) / "index.db"
 
+    def pages(self, env: Mapping[str, str]) -> list[Path]:
+        """The folders a page's path is read in, in order, for kb-go's search and get_page: its local digests first,
+        then its wiki (docs/design.md §4.9)."""
+        return [self.local(env), self.wiki(env)]
+
     def quarantine(self, env: Mapping[str, str]) -> Path:
         """Its digests gitleaks stopped (docs/design.md §4.5)."""
         return quarantine_dir(env) if self.root is None else workspace_data(self.root, env) / "quarantine"
