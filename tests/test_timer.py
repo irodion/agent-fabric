@@ -95,6 +95,17 @@ def test_the_service_keeps_a_moved_data_folder(lab: Lab, tmp_path: Path) -> None
     assert f'Environment="XDG_DATA_HOME={tmp_path}/data 100%%"\n' in unit(lab.kb, "fabric-ingest@default.service")
 
 
+def test_the_service_keeps_a_moved_bin_folder_where_it_finds_kb_go(lab: Lab, tmp_path: Path) -> None:
+    # Which kb ingest runs to keep the search index current (docs/design.md §4.9).
+    lab.kb.env |= {"UV_TOOL_BIN_DIR": str(tmp_path / "tools bin"), "XDG_BIN_HOME": str(tmp_path / "bin")}
+
+    lab.kb("doctor", "--fix")
+
+    service = unit(lab.kb, "fabric-ingest@default.service")
+    assert f'Environment="UV_TOOL_BIN_DIR={tmp_path}/tools bin"\n' in service
+    assert f'Environment="XDG_BIN_HOME={tmp_path}/bin"\n' in service
+
+
 def test_a_unit_kb_did_not_write_this_way_is_outdated_and_fix_rewrites_it(lab: Lab) -> None:
     lab.kb("doctor", "--fix")
     timer = lab.kb.home / UNITS / "fabric-ingest@default.timer"

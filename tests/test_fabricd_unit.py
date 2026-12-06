@@ -114,6 +114,17 @@ def test_the_unit_keeps_moved_folders(lab: Lab, tmp_path: Path) -> None:
     assert f'ExecStart="{tmp_path}/data 100%%/uv/tools/agent-fabric/bin/fabricd"\n' in text
 
 
+def test_the_unit_keeps_a_moved_bin_folder_where_it_finds_kb_go(lab: Lab, tmp_path: Path) -> None:
+    # Which the digester runs to keep the search index current (docs/design.md §4.9).
+    lab.kb.env |= {"UV_TOOL_BIN_DIR": str(tmp_path / "tools bin"), "XDG_BIN_HOME": str(tmp_path / "bin")}
+
+    lab.kb("doctor", "--fix")
+
+    text = the_unit(lab.kb).read_text()
+    assert f'Environment="UV_TOOL_BIN_DIR={tmp_path}/tools bin"\n' in text
+    assert f'Environment="XDG_BIN_HOME={tmp_path}/bin"\n' in text
+
+
 def test_an_old_unit_systemd_cant_say_is_off_isnt_rewritten_or_restarted(lab: Lab) -> None:
     """The user may have turned it off: restarted, it would run."""
     lab.kb("doctor", "--fix")

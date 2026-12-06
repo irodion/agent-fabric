@@ -25,8 +25,9 @@ OLD = ("fabric-ingest.service", "fabric-ingest.timer")  # v0.6's, before workspa
 KBS = re.compile(r"fabric-ingest@(.+)\.(?:service|timer)")  # a unit kb writes, by its whole name
 ALSO_ON_PATH = ("git", "node")  # git for the projects, node for a codex installed as a script outside node's folder
 BASE_PATH = ("/usr/local/bin", "/usr/bin", "/bin")
-# Moved folders, which a unit doesn't get from a shell: kb's, and its workspace's backend's home.
-CARRIED = ("XDG_DATA_HOME", "XDG_CONFIG_HOME")
+# Moved folders, which a unit doesn't get from a shell: kb's, the one kb-go was installed in, which the writers run
+# to keep the search index current (docs/design.md §4.9), and its workspace's backend's home.
+CARRIED = ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "UV_TOOL_BIN_DIR", "XDG_BIN_HOME")
 HOMES = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}
 DAILY = "runs kb ingest daily at 03:00"
 HEADER = (
