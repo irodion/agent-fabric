@@ -24,6 +24,7 @@ PAGE = f"wiki/projects/{PROJECT}.md"
 BRANCH = "ingest/2026-10-31"
 DEFAULTS = {
     "ref": "says_nothing",
+    "session": "says_nothing",
     "claim": "unrelated",
     "doc": "no",
     "useful": "yes",

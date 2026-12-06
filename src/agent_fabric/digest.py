@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from agent_fabric.capture import Message, SessionMeta
 from agent_fabric.normalize import ERRORS, Action, events, shows_files
-from agent_fabric.pages import name_part, sessions_folder
+from agent_fabric.pages import name_part, sessions_folder, short_id
 from agent_fabric.snapshot import MAX_DIFF, Snapshot, added_lines, parse
 
 SCHEMA = "fabric.digest/1"
@@ -177,10 +177,7 @@ class _Section:
 def path(meta: SessionMeta, project: str, start: datetime) -> str:
     """`raw/sessions/<project>/<yyyy>/<mm>/<yyyy-mm-dd>-<agent>-<shortid>.md`, inside the wiki or the local folder."""
     when = _utc(start)
-    # The id's last 8 letters and digits: a UUIDv7 (Codex's) starts with its time, so its first 8 are shared by all
-    # sessions started in the same minute or so, while its end is random, like a UUIDv4's (Claude Code's).
-    short = name_part(re.sub(r"[^A-Za-z0-9]", "", meta.id.rsplit(":", 1)[-1])[-8:])
-    return f"{sessions_folder(project)}{when:%Y/%m}/{when:%Y-%m-%d}-{name_part(meta.agent)}-{short}.md"
+    return f"{sessions_folder(project)}{when:%Y/%m}/{when:%Y-%m-%d}-{name_part(meta.agent)}-{short_id(meta.id)}.md"
 
 
 def started(meta: SessionMeta, messages: Sequence[Message]) -> datetime | None:
