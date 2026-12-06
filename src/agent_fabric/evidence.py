@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from agent_fabric.gitinfo import project_id
 from agent_fabric.notes import Note, ref_path
-from agent_fabric.pages import SESSIONS, sessions_folder, short_id
+from agent_fabric.pages import SESSIONS, short_id
 from agent_fabric.paths import expand
 from agent_fabric.secretgate import redact, scan
 from agent_fabric.wikirepo import MAIN, Git
@@ -154,36 +154,37 @@ class SessionEvidence:
     excerpt: str | None  # None: gitleaks flags it today, so it's withheld
 
 
-def _session_of(digest: str) -> str | None:
-    """The session id a digest's front matter names, without its agent's prefix (`codex:`), as a note gives it."""
+def _front(digest: str, key: str) -> str | None:
+    """A text field of a digest's front matter, where each value is JSON (`digest._yaml`)."""
     head = digest.split("\n---\n", 1)[0]
-    line = next((line for line in head.split("\n") if line.startswith("session: ")), None)
+    line = next((line for line in head.split("\n") if line.startswith(f"{key}: ")), None)
     try:
-        value = json.loads(line.removeprefix("session: ")) if line else None
+        value = json.loads(line.removeprefix(f"{key}: ")) if line else None
     except ValueError:
         return None
-    return value.rsplit(":", 1)[-1] if isinstance(value, str) else None
+    return value if isinstance(value, str) else None
 
 
 def session(note: Note, wiki: Git, allowed: Iterable[str], env: Mapping[str, str]) -> SessionEvidence | None:
     """The digest of the session the note was left in, from the wiki's main, which fabricd's writer commits to: an
     ingest branch began before the digests written since. A note names its session where its agent sets a variable
-    for it (§4.10), and a digest is found by its file name's end and then by the id in it. Only a digest of a project
-    still on the allow list: a digest stays in the wiki after its project leaves it, but goes to no model."""
+    for it (§4.10), and a digest is found by its file name's end and then by the id in it, after any agent's prefix
+    (`codex:`). Only a digest of a project still on the allow list, by the id it names, as two ids can share a
+    folder: a digest stays in the wiki after its project leaves the list, but goes to no model. The writer redacted
+    that id, as the whole digest."""
     wanted = note.agent.get("session")
     if not wanted:
         return None
     end = f"-{short_id(wanted)}.md"
-    folders = {sessions_folder(project) for project in allowed}
+    projects = {redact(project) for project in allowed}
     for name in wiki("ls-tree", "-r", "-z", "--name-only", MAIN, "--", SESSIONS).split("\0"):
-        # `<project folder>/<yyyy>/<mm>/<file>`
-        in_allowed = f"{PurePosixPath(name).parent.parent.parent}/" in folders
-        if name.endswith(end) and DIGEST_PATH.fullmatch(name) and in_allowed:
-            digest = wiki("show", f"{MAIN}:{name}")
-            if _session_of(digest) == wanted:
-                # Redacted and scanned again, whole: it passed the writer's gate, but gitleaks' rules can grow since.
-                text = redact(digest)
-                return SessionEvidence(name, None if scan(text, env) else _ends(text, name))
+        if not (name.endswith(end) and DIGEST_PATH.fullmatch(name)):
+            continue
+        digest = wiki("cat-file", "blob", f"{MAIN}:{name}")
+        if (_front(digest, "session") or "").rsplit(":", 1)[-1] == wanted and _front(digest, "project") in projects:
+            # Redacted and scanned again, whole: it passed the writer's gate, but gitleaks' rules can grow since.
+            text = redact(digest)
+            return SessionEvidence(name, None if scan(text, env) else _ends(text, name))
     return None
 
 
