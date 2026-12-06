@@ -14,10 +14,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from agent_fabric.frontmatter import flow
+from agent_fabric import frontmatter
 from agent_fabric.gitinfo import project_id
 from agent_fabric.notes import Note, ref_path
-from agent_fabric.pages import SESSIONS, sessions_folder, short_id
+from agent_fabric.pages import SESSIONS, Checked, sessions_folder, short_id
 from agent_fabric.paths import expand
 from agent_fabric.secretgate import redact, scan
 from agent_fabric.wikirepo import MAIN, Git
@@ -47,16 +47,35 @@ class RefEvidence:
 
 
 @dataclass(frozen=True)
+class SessionEvidence:
+    """The digest of the session a note was left in, as the model sees it."""
+
+    path: str  # in the wiki, as a claim names it
+    excerpt: str | None  # None: gitleaks flags it today
+
+    @property
+    def withheld(self) -> bool:
+        return self.excerpt is None
+
+
+@dataclass(frozen=True)
 class Evidence:
     refs: tuple[RefEvidence, ...]
     head: str | None = None
     docs: tuple[str, ...] = ()
+    session: SessionEvidence | None = None
 
     @property
     def anchor(self) -> str:
         """The first file that's there now, at the commit it was checked against."""
         path = next((ref.path for ref in self.refs if ref.path and ref.now), None)
         return f"{path}@{self.head}" if path else "none"
+
+    @property
+    def checked(self) -> Checked:
+        """What the claim names: a withheld digest checked nothing."""
+        read = self.session.path if self.session and not self.session.withheld else None
+        return Checked(redact(self.anchor), read)
 
 
 def checkout(note: Note, env: Mapping[str, str]) -> Git | None:
@@ -137,55 +156,40 @@ def _gather_ref(repo: Git, ref: str, note: Note, prefix: str, env: Mapping[str, 
     return RefEvidence(ref, dead=is_a_path)
 
 
-def gather(note: Note, env: Mapping[str, str]) -> Evidence:
+def gather(note: Note, env: Mapping[str, str], wiki: Git, allowed: tuple[str, ...]) -> Evidence:
+    digest = _session(note, wiki, allowed, env)  # the wiki's, so whether or not the note's checkout is here
     repo = checkout(note, env)
     if repo is None:
-        return Evidence(tuple(RefEvidence(ref, unchecked=ref_path(ref) is not None) for ref in note.refs))
+        unchecked = tuple(RefEvidence(ref, unchecked=ref_path(ref) is not None) for ref in note.refs)
+        return Evidence(unchecked, session=digest)
     prefix = repo("rev-parse", "--show-prefix").strip()
     refs = tuple(_gather_ref(repo, ref, note, prefix, env) for ref in note.refs)
     docs = repo("cat-file", "blob", f"HEAD:{DOCS}") if repo.ok("cat-file", "-e", f"HEAD:{DOCS}") else ""
-    return Evidence(refs, repo("rev-parse", "--short", "HEAD").strip(), tuple(docs.split("\n")))
-
-
-@dataclass(frozen=True)
-class SessionEvidence:
-    """The digest of the session a note was left in, as the model sees it."""
-
-    path: str  # in the wiki, as a claim names it
-    excerpt: str | None  # None: gitleaks flags it today, so it's withheld
+    return Evidence(refs, repo("rev-parse", "--short", "HEAD").strip(), tuple(docs.split("\n")), digest)
 
 
 def _session_of(head: list[str]) -> str | None:
     """The session id a digest's front matter names, without its agent's prefix (`codex:`), as a note gives it."""
-    line = next((line for line in head if line.startswith("session: ")), None)
+    found = next((entry for entry in head if entry.startswith("session: ")), None)
     try:
-        value = json.loads(line.removeprefix("session: ")) if line else None
+        value = json.loads(found.removeprefix("session: ")) if found else None
     except ValueError:
         return None
     return value.rsplit(":", 1)[-1] if isinstance(value, str) else None
 
 
 def _of_allowed(name: str, head: list[str], allowed: tuple[str, ...]) -> bool:
-    """Whether a digest is of a project on the allow list: in that project's folder, and naming it as the writer wrote
-    it, encoded and then redacted. Either alone can match another project, which a digest of a project that left the
-    list would reach the model by: two ids can share a folder, and two can redact alike, as two users' homes do.
-
-    Both together are exact for an id both keep whole, as a hosted remote's (`github.com/me/repo`) is. Two ids that
-    differ only in what both drop can still pass as one, such as `/home/bob/x` and `/home/bob-/x`, whether named by
-    their folders or by a local remote's path: the digest keeps no exact id to tell them apart (§4.7, decided
-    2026-12-06)."""
+    """Whether a digest is in an allowed project's folder and names it as the writer wrote it, redacted: either alone
+    can match another project, and both together still can, with the limit §4.7 states."""
     return any(
         f"{PurePosixPath(name).parents[2]}/" == sessions_folder(project)  # `<folder>/<yyyy>/<mm>/<file>`
-        and redact(f"project: {flow(project)}") in head
+        and redact(frontmatter.line("project", project)) in head
         for project in allowed
     )
 
 
-def session(note: Note, wiki: Git, allowed: tuple[str, ...], env: Mapping[str, str]) -> SessionEvidence | None:
-    """The digest of the session the note was left in, from the wiki's main, which fabricd's writer commits to: an
-    ingest branch began before the digests written since. A note names its session where its agent sets a variable
-    for it (§4.10), and a digest is found by its file name's end and then by the id in it. Only a digest of a project
-    still on the allow list: a digest stays in the wiki after its project leaves the list, but goes to no model."""
+def _session(note: Note, wiki: Git, allowed: tuple[str, ...], env: Mapping[str, str]) -> SessionEvidence | None:
+    """The digest of the session the note was left in, from the wiki's main, of a project still allowed (§4.7)."""
     wanted = note.agent.get("session")
     if not wanted:
         return None

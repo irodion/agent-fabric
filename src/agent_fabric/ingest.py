@@ -23,7 +23,7 @@ from agent_fabric.decisions import (
     read_wording,
     valid_answers,
 )
-from agent_fabric.evidence import gather, session
+from agent_fabric.evidence import gather
 from agent_fabric.inbox import Inbox, Snapshot
 from agent_fabric.lint import Finding, findings, lint_tree
 from agent_fabric.lint import render as render_findings
@@ -207,11 +207,10 @@ def _work_on(backend: Backend, tree: Git, note: Note, allowed: tuple[str, ...], 
     if clean.kind == "idea":
         return _idea(tree, clean, ctx)
     page = _page(tree, clean.scope)
-    evidence = gather(note, ctx.env)
-    digest = session(note, tree, allowed, ctx.env)
+    evidence = gather(note, ctx.env, tree, allowed)
     agents = tree.folder / "AGENTS.md"
     wording = read_wording(agents.read_text(encoding="utf-8") if agents.exists() else "")
-    state, questions = questions_for(clean, evidence, candidates(clean, page.live_claims()), wording, digest)
+    state, questions = questions_for(clean, evidence, candidates(clean, page.live_claims()), wording)
     state = redact(state)
     if rules := scan(f"{state}\n{render(clean)}", ctx.env):  # the raw copy holds more than the model sees
         return {"failed": "quarantined", "rules": rules}
@@ -219,8 +218,7 @@ def _work_on(backend: Backend, tree: Git, note: Note, allowed: tuple[str, ...], 
     if answers is None:
         return {"failed": "no valid answer"}
     decision = decide(answers)
-    seen = digest.path if digest and digest.excerpt is not None else None  # a withheld digest checked nothing
-    _file(page, clean, decision, Checked(redact(evidence.anchor), seen), ctx)
+    _file(page, clean, decision, evidence.checked, ctx)
     if decision.action not in ("skip", "duplicate"):
         _write(tree, page_path(clean.scope), page.render())
     _write(tree, raw_path(clean), render(clean))
@@ -228,7 +226,7 @@ def _work_on(backend: Backend, tree: Git, note: Note, allowed: tuple[str, ...], 
         "missing": [redact(ref.ref) for ref in evidence.refs if ref.dead],
         "unchecked": [redact(ref.ref) for ref in evidence.refs if ref.unchecked],
         "withheld": [redact(ref.path) for ref in evidence.refs if ref.withheld and ref.path]
-        + ([digest.path] if digest and digest.excerpt is None else []),
+        + ([digest.path] if (digest := evidence.session) and digest.withheld else []),
     }
     where = _context(clean, decision, answers)
     return {

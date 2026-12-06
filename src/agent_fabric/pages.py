@@ -214,8 +214,8 @@ def _body(text: str) -> list[str]:
 class Checked:
     """What ingest checked a note against, for its claim to name."""
 
-    anchor: str = "none"  # the first file it cites that's there now, at the commit it was checked at
-    session: str | None = None  # the digest of the session it was left in, if ingest read one
+    anchor: str  # the first file it cites that's there now, at the commit it was checked at, else `none`
+    session: str | None  # the digest of the session it was left in, if ingest read one
 
 
 def new_claim(

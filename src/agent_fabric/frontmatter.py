@@ -4,6 +4,11 @@ the line the writer wrote, so neither needs the other's imports."""
 import json
 
 
+def line(key: str, value: object) -> str:
+    """One line of a digest's front matter, as the writer writes it and ingest looks for it."""
+    return f"{key}: {flow(value)}"
+
+
 def flow(value: object) -> str:
     r"""YAML in flow style: JSON for every scalar and list, which YAML reads as it is, with bare keys for a map.
 

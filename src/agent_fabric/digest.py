@@ -15,8 +15,9 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from agent_fabric import frontmatter
 from agent_fabric.capture import Message, SessionMeta
-from agent_fabric.frontmatter import clean, flow
+from agent_fabric.frontmatter import clean
 from agent_fabric.normalize import ERRORS, Action, events, shows_files
 from agent_fabric.pages import name_part, sessions_folder, short_id
 from agent_fabric.snapshot import MAX_DIFF, Snapshot, added_lines, parse
@@ -278,7 +279,7 @@ def render(
         ),
     ]
     sections = [_Section(s.title, tuple(map(clean, s.head)), tuple(map(clean, s.entries)), s.cut) for s in sections]
-    head = "---\n" + "".join(f"{key}: {flow(value)}\n" for key, value in front.items()) + "---\n"
+    head = "---\n" + "".join(f"{frontmatter.line(key, value)}\n" for key, value in front.items()) + "---\n"
     body = _fit(sections, HARD_CAP - len(head.encode()), meta.id)
     if len(head.encode()) + len(body.encode()) > HARD_CAP:
         # Typed prompts alone are over it: say so, for whoever writes the digest.
