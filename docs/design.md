@@ -14,8 +14,8 @@ Switch freely between coding agents without losing the history of what was done 
 1. Every session leaves a deterministic, redacted **digest** in a local Markdown wiki repo.
 2. A **live panel** beside the agent lists decisions, risky actions and open loops ("disabled test, claimed
    temporary — verify later") while the session runs.
-3. An LLM periodically folds notes, and later digests, into curated **wiki pages** (manual trigger + timer), reviewed
-   before merge.
+3. An LLM periodically folds notes into curated **wiki pages** (manual trigger + timer), checking each against the
+   files it cites and the digest of the session it was left in, reviewed before merge.
 4. Agents and I **pull** history on demand through one CLI (`kb`) and one MCP server. No history is injected into
    agent prompts automatically; the standing instructions are the `kb-note` skill and two hooks that remind the
    agent of it, with a count of open notes but never their text (item 5).
@@ -685,7 +685,8 @@ holds shows only in its anchor and `verified` date (§4.7's lint).
 A page may open with a `## Summary` written by `kb prune`, marked as such, with every sentence citing note ids (§4.7).
 The claims stay the record, so deleting a summary loses nothing.
 
-Every claim in `wiki/` links to the note or digest it came from. Per-directory entry counts stay small through the
+Every claim in `wiki/` links to the note it came from, and to the digest of the session the note was left in where
+ingest read one, as `· session: <the digest's path>` at the end of its source line (§4.7). Per-directory entry counts stay small through the
 year/month sharding. The wiki only grows, since no claim is ever removed; §4.7's lint and prune keep it readable.
 
 ### 4.7 Ingest, lint and prune, retro
@@ -693,7 +694,8 @@ year/month sharding. The wiki only grows, since no claim is ever removed; §4.7'
 `kb ingest [--workspace default|ROOT] [--project P] [--backend NAME] [--dry-run]`, run by
 `fabric-ingest@<workspace>.timer` (§5). It works on one workspace's inbox and wiki (§4.11), the one given or the current
 folder's, under that
-workspace's lock and on its backend. It starts with notes; digests join when they exist (§11). Paths below
+workspace's lock and on its backend. It files notes, and a digest is evidence for the notes left in its session, not
+a source of claims of its own (§11, 2026-12-06). Paths below
 are the default workspace's.
 
 The model only decides. It answers typed questions about a note, as a decision model does, and `kb` acts on the answers
@@ -715,11 +717,19 @@ small local model can run the same job as a hosted one: the move changes one set
    such as a private key's end marker. A file gitleaks still flags sends no excerpt, and the review list names it. Add
    candidate claims that share the note's words, and any such lines of the project's `AGENTS.md`, to show what's
    already recorded.
+   A note that names its session (§4.10: Claude Code's and Codex's do) is also checked against that session's digest
+   (2026-12-06). It's read from the wiki's `main`, where the digester commits, since an ingest branch began before the
+   digests written since, and found by the session id in it, which for Codex follows `codex:`. Only a digest of a
+   project still on the allow list counts: one stays in the wiki after its project leaves the list, but goes to no
+   model. It's redacted and scanned whole like a file, and one gitleaks flags is withheld, named on the review list. The
+   model sees it whole up to 20,000 characters, which covers most digests, and otherwise its first and last 10,000,
+   which hold the front matter and prompts, and the commits and final message, with a pointer to the rest. A session
+   whose digest isn't written yet, such as one still running, gives none, and the note is decided without it.
 4. **Input gate.** Redaction and gitleaks (§4.5) over all of that and the note's other fields, before a hosted model
    sees it. A hit quarantines that note, and the others go on.
 5. **Typed questions, per note.** Each is narrow, because decision models read a question literally, and code combines
    the answers.
-   - For each ref's excerpt: does it support the note, contradict it, or say nothing?
+   - For each ref's excerpt, and for the session's digest: does it support the note, contradict it, or say nothing?
    - For each candidate claim: is the note the same fact, does it add to the claim, replace it or contradict it, or is
      it unrelated? Contradicting means both can't be true, not that one is newer.
    - For each matching line of the project's `AGENTS.md`: does the note state the same fact?
@@ -730,10 +740,11 @@ small local model can run the same job as a hosted one: the move changes one set
      filed as claims, though they belong in the agents' global instructions. The answer changes no action.
    - How sure are you of these answers? Review goes by this, since `codex` gives no probabilities.
 6. **`kb` acts.** It turns the answers into one action: `skip`, `add`, `duplicate`, `extend`, `supersede` or `conflict`.
-   A ref that contradicts the note means `skip`, so a false alarm can't replace a good claim. A ref git can't find
-   proves nothing, since the file may be untracked or on another branch, and neither does one whose checkout has gone:
+   A ref or a session's digest that contradicts the note means `skip`, so a false alarm can't replace a good claim. A
+   ref git can't find proves nothing, since the file may be untracked or on another branch, and neither does one whose
+   checkout has gone:
    the note is decided as usual, with no anchor if no other ref has one, and the review list marks it. The claim goes
-   under its kind's section on `wiki/projects/<project>.md`. It records the action in the manifest, copies the note to
+   under its kind's section on `wiki/projects/<project>.md`, naming the session's digest if one was read (§4.6). It records the action in the manifest, copies the note to
    `raw/notes/` and regenerates `index.md` and `log.md`. An invalid answer that fails again on one retry gets no action,
    goes on a list for review and reaches no page.
 7. **Output gate.** `kb lint` and §4.5 over every changed file, then commit on the branch, with each note's outcome in
@@ -1882,9 +1893,10 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   text reaches a claim; `kb prune`'s summaries are the only model text in the wiki, written with no tools, cited and
   reviewed (§4.7); MCP output is labelled historical; nothing is auto-injected (the `kb-note` skill and its hooks are
   instructions, not history).
-- Hosted ingest and `kb prune` send the notes of allowed projects, and ingest also excerpts of the files they cite, to
-  the model's vendor, after the input gate (§4.7). Refs are read only from git objects of the note's own project, so a
-  note can't get `~/.ssh` or an untracked file sent. The `local` backend sends nothing off the machine.
+- Hosted ingest and `kb prune` send the notes of allowed projects, and ingest also excerpts of the files they cite and
+  the digest of the session each was left in, prompts verbatim, to the model's vendor, after the input gate (§4.7).
+  Refs are read only from git objects of the note's own project, and a digest only from the wiki's, of a project still
+  allowed, so a note can't get `~/.ssh` or an untracked file sent. The `local` backend sends nothing off the machine.
 - Task cards (§4.12) are untrusted in the same way as notes: agents write them, and can write a card's file
   directly, past `kb`'s signatures and escaping. `kb` gives their text to an agent only through `kb task list`,
   `kb task show`, `list_tasks` and `get_task`, printed as notes are (§4.9), though an agent can also read the folder
@@ -2019,7 +2031,8 @@ which comes with the board. So is the third (2026-12-04): `kb note --kind status
 to kb-go's `kb task comment`, and the skill's change. The fourth is built too (2026-12-05): the board, with the
 mark. So is the last (2026-12-05): `list_tasks` and `get_task`.
 
-**Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too (§11);
+**Phase 2 — models.** SLM bullets in the panel after it passes the eval (§10); `kb ingest` takes digests too, as
+evidence for the notes left in their sessions (built, 2026-12-06, §4.7);
 the comparison with the `local` backend, then nightly on it (§10); `kb prune` and `kb retro`.
 
 **Phase 3 — breadth.** The IDE agents (Cursor IDE, VS Code Copilot Chat), starting with phase 0 items 1–3 and 7 for
@@ -2122,6 +2135,11 @@ its lane, comments appended and attachments beside it. They are kept per workspa
 they're about. An open loop can be made into a card, and a `status` note about a task becomes a comment on its card
 (§4.12).
 
+Decided 2026-12-06: a digest enters ingest as evidence for the notes left in its session, asked about as a ref is,
+and the claim names it (§4.7). It isn't a source of claims of its own: a digest isn't a claim, and its entries weren't
+written for a reader without the session, so filing them would not carry over. So a session that leaves no note
+reaches no page, though its digest stays in the wiki for `kb search` and `get_page`.
+
 Decided 2026-12-04: every file under a workspace's `tasks/` is the agent's (§4.12). The design states the rule, and
 the implementation's tests hold the cases review rounds named, as the rounds kept finding more in the design's text.
 
@@ -2175,7 +2193,6 @@ Open (2026-11-01):
 Open (2026-11-04):
 
 - Which decision model passes §10 on each machine. The candidates' published scores are their authors' own.
-- Digests in ingest. A digest isn't a claim, so filing its text as one won't carry over (§4.7).
 - What `kb prune` runs on after `codex`, since it needs a model that writes.
 - A workspace root's inbox under a `.fabric/` that is a symbolic link (2026-12-04). An agent at the root can make
   that link, and `kb note` and `kb doctor` follow it, so the inbox's write-list entry reaches where it leads. The

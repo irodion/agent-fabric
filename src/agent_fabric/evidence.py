@@ -1,28 +1,34 @@
-"""What a note's refs show, with no model (docs/design.md §4.7, step 3).
+"""What a note's refs and its session's digest show, with no model (docs/design.md §4.7, step 3).
 
 A note is untrusted and what's gathered here can go to a hosted model, so this only reads git objects of the note's
 own project: nothing outside the repo, nothing untracked, and no `.env*` file. That also keeps a repo's own config
-from running anything, since these plumbing commands apply no text conversion or diff driver.
+from running anything, since these plumbing commands apply no text conversion or diff driver. A digest is read from
+the wiki's git objects the same way.
 
 A file is redacted and scanned whole, before it's cut to an excerpt: a cut can take away what makes a secret
 recognisable, such as a private key's end marker."""
 
+import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from agent_fabric.gitinfo import project_id
 from agent_fabric.notes import Note, ref_path
+from agent_fabric.pages import SESSIONS, sessions_folder, short_id
 from agent_fabric.paths import expand
 from agent_fabric.secretgate import redact, scan
-from agent_fabric.wikirepo import Git
+from agent_fabric.wikirepo import MAIN, Git
 
 COMMIT = re.compile(r"[0-9a-f]{4,64}")
+# A digest's path as `digest.path` makes it: one a claim can name with no space to end its source line early.
+DIGEST_PATH = re.compile(rf"{SESSIONS}/[A-Za-z0-9._/-]+\.md")
 LINE = re.compile(r"(?::|#L)(\d+)")
 BEFORE, AFTER, FIRST_LINES = 5, 10, 30
 MAX_EXCERPT = 1500
 MAX_FILE = 1_000_000  # bytes; gitleaks reads the whole file, and an excerpt of a file this big says little
+MAX_SESSION = 20_000  # characters of a digest the model sees; most digests are shorter
 DOCS = "AGENTS.md"
 
 
@@ -138,3 +144,54 @@ def gather(note: Note, env: Mapping[str, str]) -> Evidence:
     refs = tuple(_gather_ref(repo, ref, note, prefix, env) for ref in note.refs)
     docs = repo("cat-file", "blob", f"HEAD:{DOCS}") if repo.ok("cat-file", "-e", f"HEAD:{DOCS}") else ""
     return Evidence(refs, repo("rev-parse", "--short", "HEAD").strip(), tuple(docs.split("\n")))
+
+
+@dataclass(frozen=True)
+class SessionEvidence:
+    """The digest of the session a note was left in, as the model sees it."""
+
+    path: str  # in the wiki, as a claim names it
+    excerpt: str | None  # None: gitleaks flags it today, so it's withheld
+
+
+def _session_of(digest: str) -> str | None:
+    """The session id a digest's front matter names, without its agent's prefix (`codex:`), as a note gives it."""
+    head = digest.split("\n---\n", 1)[0]
+    line = next((line for line in head.split("\n") if line.startswith("session: ")), None)
+    try:
+        value = json.loads(line.removeprefix("session: ")) if line else None
+    except ValueError:
+        return None
+    return value.rsplit(":", 1)[-1] if isinstance(value, str) else None
+
+
+def session(note: Note, wiki: Git, allowed: Iterable[str], env: Mapping[str, str]) -> SessionEvidence | None:
+    """The digest of the session the note was left in, from the wiki's main, which fabricd's writer commits to: an
+    ingest branch began before the digests written since. A note names its session where its agent sets a variable
+    for it (§4.10), and a digest is found by its file name's end and then by the id in it. Only a digest of a project
+    still on the allow list: a digest stays in the wiki after its project leaves it, but goes to no model."""
+    wanted = note.agent.get("session")
+    if not wanted:
+        return None
+    end = f"-{short_id(wanted)}.md"
+    folders = {sessions_folder(project) for project in allowed}
+    for name in wiki("ls-tree", "-r", "-z", "--name-only", MAIN, "--", SESSIONS).split("\0"):
+        # `<project folder>/<yyyy>/<mm>/<file>`
+        in_allowed = f"{PurePosixPath(name).parent.parent.parent}/" in folders
+        if name.endswith(end) and DIGEST_PATH.fullmatch(name) and in_allowed:
+            digest = wiki("show", f"{MAIN}:{name}")
+            if _session_of(digest) == wanted:
+                # Redacted and scanned again, whole: it passed the writer's gate, but gitleaks' rules can grow since.
+                text = redact(digest)
+                return SessionEvidence(name, None if scan(text, env) else _ends(text, name))
+    return None
+
+
+def _ends(digest: str, path: str) -> str:
+    """A digest as the model sees it: whole up to `MAX_SESSION`, else its first and last halves of that, which hold
+    its front matter and prompts, and its commits and final message, with a pointer to the rest."""
+    if len(digest) <= MAX_SESSION:
+        return digest
+    half = MAX_SESSION // 2
+    cut = len(digest) - 2 * half
+    return f"{digest[:half]}\n[… {cut} characters cut: kb show {path}]\n{digest[-half:]}"

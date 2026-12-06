@@ -14,6 +14,8 @@ from agent_fabric.inbox import Inbox
 from agent_fabric.notes import Note, parse
 from agent_fabric.paths import config_file
 from agent_fabric.wikirepo import Git, GitError
+from agent_fabric.workspaces import Workspace
+from agent_fabric.writer import Digest, write
 
 
 def three_notes(lab: Lab) -> list[str]:
@@ -1909,3 +1911,140 @@ def test_a_candidate_superseded_or_contradicted_later_on_the_branch_leaves_the_l
     review = lab.show("ingest/2026-11-08", "manifests/2026-11-08.md")
     assert (f"- {old} (sure" in review, f"- {new} (sure" in review) == (False, listed)
     assert ("1 note on ingest/2026-11-08 may belong" in result.stdout) == listed
+
+
+THREAD = "01a2223d-099a-7af3-b499-9f7e0c4d5e6f"  # a Codex thread id, as CODEX_THREAD_ID gives it
+DIGEST = f"raw/sessions/{PROJECT}/2026/10/2026-10-31-codex-0c4d5e6f.md"
+
+
+def session_digest(
+    lab: Lab, body: str, *, session: str = f"codex:{THREAD}", path: str = DIGEST, project: str = PROJECT
+) -> None:
+    """A finished session's digest, committed to the wiki's main as fabricd's writer commits it."""
+    text = (
+        f'---\nschema: "fabric.digest/1"\nsession: {json.dumps(session)}\nagent: "codex"\n'
+        f"project: {json.dumps(project)}\nrevision: 1\n---\n{body}"
+    )
+    env = {"HOME": str(lab.kb.home), **lab.kb.env}
+    assert write(Workspace(None), env, lab.kb.now, Digest(text, path, project, headless=False)).committed
+
+
+def leave_in_session(lab: Lab, kind: str, text: str, *refs: str, thread: str = THREAD) -> str:
+    """A note Codex left during its session, which `kb note` links to it."""
+    lab.kb.env["CODEX_THREAD_ID"] = thread
+    try:
+        return lab.leave(kind, text, *refs)
+    finally:
+        del lab.kb.env["CODEX_THREAD_ID"]
+
+
+def test_the_model_sees_the_digest_of_the_session_a_note_was_left_in_and_the_claim_names_it(lab: Lab) -> None:
+    session_digest(lab, "## Final message\n\n> The DB fixture needs a socket, so I ran -m 'not db'.\n")
+    note = leave_in_session(lab, "fix", "the DB fixture needs a socket; run -m 'not db'")
+
+    run_a_week_later(lab)
+
+    state, questions = lab.fake.calls[0]
+    assert "> The DB fixture needs a socket, so I ran -m 'not db'.\n" in state
+    assert "session" in {question.id for question in questions}
+    assert claim_lines(lab.show("ingest/2026-11-08", PAGE), note)[-1].endswith(f" · session: {DIGEST}")
+
+
+def test_a_session_whose_record_contradicts_its_note_keeps_it_off_the_page(lab: Lab) -> None:
+    session_digest(lab, "## Tests\n\n- pytest: 12 passed, with the DB fixture on its socket\n")
+    note = leave_in_session(lab, "gotcha", "the DB fixture always fails in the sandbox")
+    lab.fake.script["always fails"] = {"session": "contradicts"}
+
+    run_a_week_later(lab)
+
+    assert lab.manifest("ingest/2026-11-08", "2026-11-08")["outcomes"][note]["action"] == "skip"  # type: ignore[index]
+    assert PAGE not in lab.wiki_git("ls-tree", "-r", "--name-only", "ingest/2026-11-08")
+
+
+def test_a_digest_whose_file_name_ends_like_the_sessions_but_is_another_sessions_is_not_read(lab: Lab) -> None:
+    other = "01a2223d-ffff-7af3-b499-9f7e0c4d5e6f"  # the same last 8 letters and digits, so the same file name's end
+    session_digest(lab, "## Final message\n\n> Another session's work.\n", session=f"codex:{other}")
+    leave_in_session(lab, "gotcha", "the DB fixture needs a socket in the sandbox")
+
+    run_a_week_later(lab)
+
+    state, questions = lab.fake.calls[0]
+    assert ("Another session's work" in state, "session" in {question.id for question in questions}) == (False, False)
+
+
+def test_a_digest_committed_to_main_after_the_review_branch_began_is_read(lab: Lab) -> None:
+    lab.leave("gotcha", "uv needs --cache-dir in the sandbox")
+    run_a_week_later(lab)  # ingest/2026-11-08 waits for review
+    session_digest(lab, "## Final message\n\n> The tests pass only when run from src.\n")
+    leave_in_session(lab, "gotcha", "the app's tests must run from src")
+
+    run_a_week_later(lab)  # on the same branch
+
+    assert "> The tests pass only when run from src.\n" in asked(lab, "must run from src")[0]
+
+
+def test_a_digest_of_a_project_no_longer_allowed_is_not_sent(lab: Lab) -> None:
+    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
+    config.write_text(f'[publish]\nallow = ["{PROJECT}", "github.com/me/other"]\n')
+    other = "raw/sessions/github.com/me/other/2026/10/2026-10-31-codex-0c4d5e6f.md"
+    session_digest(lab, "## Final message\n\n> Work in the other repo.\n", path=other, project="github.com/me/other")
+    config.write_text(f'[publish]\nallow = ["{PROJECT}"]\n')
+    leave_in_session(lab, "gotcha", "the other repo's client needs the proj server running")
+
+    run_a_week_later(lab)
+
+    state, questions = lab.fake.calls[0]
+    assert ("Work in the other repo" in state, "session" in {question.id for question in questions}) == (False, False)
+
+
+def test_a_digest_gitleaks_flags_is_withheld_and_its_note_is_still_decided(lab: Lab) -> None:
+    session_digest(lab, "## Final message\n\n> Done.\n")
+    digest = lab.wiki / DIGEST
+    digest.write_text(digest.read_text().replace("Done.", f"The log held {LEAK}."))
+    lab.wiki_git("commit", "-q", "-am", "a digest gitleaks flags today, as its rules can grow since it was written")
+    note = leave_in_session(lab, "gotcha", "the deploy log holds the token in the sandbox")
+
+    run_a_week_later(lab)
+
+    state, questions = lab.fake.calls[0]
+    assert (LEAK in state, "session" in {question.id for question in questions}) == (False, False)
+    assert lab.manifest("ingest/2026-11-08", "2026-11-08")["outcomes"][note]["action"] == "add"  # type: ignore[index]
+    review = lab.show("ingest/2026-11-08", "manifests/2026-11-08.md")
+    assert f"- excerpt withheld, gitleaks flagged it: {DIGEST}\n" in review
+
+
+def test_a_digest_over_20000_characters_reaches_the_model_as_its_head_and_its_tail(lab: Lab) -> None:
+    rows = "| uv run pytest | 0 | test |\n" * 400  # 11,200 characters
+    commands = f"## Commands\n\n{rows}| MIDDLE |\n{rows}\n"
+    session_digest(lab, f"## Prompts\n\n> Make the tests pass.\n\n{commands}## Final message\n\n> All green.\n")
+    leave_in_session(lab, "gotcha", "the DB fixture needs a socket in the sandbox")
+
+    run_a_week_later(lab)
+
+    state = lab.fake.calls[0][0]
+    assert ("> Make the tests pass." in state, "> All green." in state, "MIDDLE" in state) == (True, True, False)
+    assert f"characters cut: kb show {DIGEST}]" in state
+    assert len(state) < 21_000
+
+
+def test_a_note_whose_session_has_no_digest_yet_is_decided_without_one(lab: Lab) -> None:
+    note = leave_in_session(lab, "gotcha", "the DB fixture needs a socket in the sandbox")
+
+    run_a_week_later(lab)
+
+    assert "session" not in {question.id for question in lab.fake.calls[0][1]}
+    assert claim_lines(lab.show("ingest/2026-11-08", PAGE), note)[-1].endswith(" · supersedes: none")
+
+
+def test_a_claim_naming_its_session_is_still_a_claim_a_later_note_can_replace(lab: Lab) -> None:
+    session_digest(lab, "## Final message\n\n> Done.\n")
+    old = leave_in_session(lab, "gotcha", "uv needs --cache-dir in the sandbox")
+    run_a_week_later(lab)
+    lab.merge("ingest/2026-11-08")
+    new = lab.leave("gotcha", NEW)
+    lab.fake.script["UV_NO_SYNC"] = {"claim": "replaces"}
+
+    run_a_week_later(lab)
+
+    assert f"claim-{old}" in {question.id for question in asked(lab, "UV_NO_SYNC")[1]}
+    assert f"- superseded by: {new} (2026-11-16)" in lab.show("ingest/2026-11-16", PAGE)

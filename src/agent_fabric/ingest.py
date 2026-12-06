@@ -23,7 +23,7 @@ from agent_fabric.decisions import (
     read_wording,
     valid_answers,
 )
-from agent_fabric.evidence import gather
+from agent_fabric.evidence import gather, session
 from agent_fabric.inbox import Inbox, Snapshot
 from agent_fabric.lint import Finding, findings, lint_tree
 from agent_fabric.lint import render as render_findings
@@ -33,6 +33,7 @@ from agent_fabric.pages import (
     IDEAS,
     MACHINE_PAGE,
     PROJECTS,
+    Checked,
     Page,
     ideas_page,
     new_claim,
@@ -116,19 +117,19 @@ def _page(tree: Git, project: str) -> Page:
     return Page.parse(path.read_text(encoding="utf-8")) if path.exists() else Page.blank(project)
 
 
-def _file(page: Page, note: Note, decision: Decision, anchor: str, ctx: Context) -> None:
+def _file(page: Page, note: Note, decision: Decision, checked: Checked, ctx: Context) -> None:
     """Change the page as the decision says. The note's own text goes on it, and nothing already there changes."""
     now = ctx.now
     if decision.action == "add":
-        page.add(note.kind, new_claim(note, now, anchor=anchor))
+        page.add(note.kind, new_claim(note, now, checked=checked))
     elif decision.action == "supersede":
         for target in decision.targets:
             page.supersede(target, note.id, now)
-        page.add(note.kind, new_claim(note, now, anchor=anchor, supersedes=decision.targets))
+        page.add(note.kind, new_claim(note, now, checked=checked, supersedes=decision.targets))
     elif decision.action in ("extend", "conflict"):
         relation = "extends" if decision.action == "extend" else "conflicts"
         linked = f"{relation}: {', '.join(decision.targets)}"
-        page.below(decision.targets[0], new_claim(note, now, anchor=anchor, relation=linked), note.kind)
+        page.below(decision.targets[0], new_claim(note, now, checked=checked, relation=linked), note.kind)
 
 
 def _ask(backend: Backend, state: str, questions: list[Question]) -> dict[str, str] | None:
@@ -198,7 +199,7 @@ def _context(note: Note, decision: Decision, answers: Mapping[str, str]) -> str 
     return note.project
 
 
-def _work_on(backend: Backend, tree: Git, note: Note, ctx: Context) -> dict[str, object]:
+def _work_on(backend: Backend, tree: Git, note: Note, allowed: tuple[str, ...], ctx: Context) -> dict[str, object]:
     """Steps 3 to 6 for one note: what became of it, for the manifest."""
     if not _readable(note):
         return {"failed": "unreadable"}
@@ -207,9 +208,10 @@ def _work_on(backend: Backend, tree: Git, note: Note, ctx: Context) -> dict[str,
         return _idea(tree, clean, ctx)
     page = _page(tree, clean.scope)
     evidence = gather(note, ctx.env)
+    digest = session(note, tree, allowed, ctx.env)
     agents = tree.folder / "AGENTS.md"
     wording = read_wording(agents.read_text(encoding="utf-8") if agents.exists() else "")
-    state, questions = questions_for(clean, evidence, candidates(clean, page.live_claims()), wording)
+    state, questions = questions_for(clean, evidence, candidates(clean, page.live_claims()), wording, digest)
     state = redact(state)
     if rules := scan(f"{state}\n{render(clean)}", ctx.env):  # the raw copy holds more than the model sees
         return {"failed": "quarantined", "rules": rules}
@@ -217,14 +219,15 @@ def _work_on(backend: Backend, tree: Git, note: Note, ctx: Context) -> dict[str,
     if answers is None:
         return {"failed": "no valid answer"}
     decision = decide(answers)
-    _file(page, clean, decision, redact(evidence.anchor), ctx)
+    _file(page, clean, decision, Checked(redact(evidence.anchor), digest.path if digest else None), ctx)
     if decision.action not in ("skip", "duplicate"):
         _write(tree, page_path(clean.scope), page.render())
     _write(tree, raw_path(clean), render(clean))
     marks = {
         "missing": [redact(ref.ref) for ref in evidence.refs if ref.dead],
         "unchecked": [redact(ref.ref) for ref in evidence.refs if ref.unchecked],
-        "withheld": [redact(ref.path) for ref in evidence.refs if ref.withheld and ref.path],
+        "withheld": [redact(ref.path) for ref in evidence.refs if ref.withheld and ref.path]
+        + ([digest.path] if digest and digest.excerpt is None else []),
     }
     where = _context(clean, decision, answers)
     return {
@@ -313,6 +316,7 @@ def _run(ctx: Context, workspace: Workspace, current: Manifest | None, take: lis
     backend = ctx.backend
     if backend is None:  # `ingest` sets the workspace's: never codex in place of another
         raise Stopped("no backend was chosen for this run")
+    allowed = _allowed(env, workspace)  # whose digests may go to the model, before anything is written
     wiki = ensure_wiki(workspace.wiki(env), env, agents_file())
     if current is None:
         current = Manifest(manifests.next_name(wiki, f"{ctx.now:%Y-%m-%d}"), wiki("rev-parse", MAIN).strip())
@@ -325,7 +329,7 @@ def _run(ctx: Context, workspace: Workspace, current: Manifest | None, take: lis
     publish(wiki, tree, current.branch, f"ingest: take {len(take)} notes")
     log = ""
     for note in take:
-        outcome = _work_on(backend, tree, note, ctx)
+        outcome = _work_on(backend, tree, note, allowed, ctx)
         current.outcomes[note.id] = outcome
         log += _log_line(note, outcome, ctx)
     _write(tree, "index.md", _index(tree))

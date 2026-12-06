@@ -111,8 +111,9 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   recognises them by their command (`kb-go hook`, or an earlier kb's `kb hook`), and keeps every other entry.
 - **Ingest.** `ingest.py` runs §4.7's steps, and the model answers only through `backends.Backend`: `CodexBackend` or
   `ClaudeBackend`, by the workspace's `backend`. `decisions.py` turns answers into one action, `evidence.py` reads a
-  note's refs, `secretgate.py` redacts and scans, `pages.py` is the page format and `manifests.py` records what each
-  branch took. `lint.py` is `kb lint`, and ingest runs it too.
+  note's refs and the digest of the session it was left in (from the wiki's `main`, matched by the session id the note
+  carries), `secretgate.py` redacts and scans, `pages.py` is the page format and `manifests.py` records what each
+  branch took. `lint.py` is `kb lint`, and ingest runs it too. A digest is evidence only, never a claim (§4.7).
 - **`kb doctor`.** `doctor.py` gathers one `report.Row` per check, with `sandboxes.py` and `hookfiles.py` covering the
   agents' settings, `timer.py` the systemd units that run `kb ingest` daily, `fabricd_unit.py` fabricd's and
   `agentsview_unit.py` agentsview's (a probe picks a user or a system unit), and

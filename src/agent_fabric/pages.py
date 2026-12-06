@@ -24,8 +24,9 @@ STRUCTURE = re.compile(r"\s*(#|- source:|- superseded by:|- from:)")
 SOURCE = re.compile(
     r"- source: (?P<id>n[0-9a-f]{6}) \(.*, \d{4}-\d{2}-\d{2}\) · anchor: (?P<anchor>\S+)"
     r" · verified: (?P<verified>\S+) · supersedes: (?P<supersedes>\S+(?:, \S+)*)"
-    r"(?: · (?:extends|conflicts): \S+(?:, \S+)*)?"
+    r"(?: · (?:extends|conflicts): \S+(?:, \S+)*)?(?: · session: \S+)?"
 )
+SESSIONS = "raw/sessions"
 
 
 @dataclass(frozen=True)
@@ -168,7 +169,14 @@ def page_path(project: str) -> str:
 def sessions_folder(project: str) -> str:
     """`raw/sessions/<project>/`, where a project's digests are, inside the wiki or the local folder."""
     folder = "/".join(name_part(part) for part in project.split("/") if part.strip("./"))
-    return f"raw/sessions/{folder or 'unknown'}/"
+    return f"{SESSIONS}/{folder or 'unknown'}/"
+
+
+def short_id(session: str) -> str:
+    """The end of a digest's file name: its session id's last 8 letters and digits, after any agent's prefix
+    (`codex:`). A UUIDv7 (Codex's) starts with its time, so its first 8 are shared by all sessions started in the same
+    minute or so, while its end is random, like a UUIDv4's (Claude Code's)."""
+    return name_part(re.sub(r"[^A-Za-z0-9]", "", session.rsplit(":", 1)[-1])[-8:])
 
 
 def name_part(text: str) -> str:
@@ -202,19 +210,28 @@ def _body(text: str) -> list[str]:
     return [f"\\{line}" if STRUCTURE.match(line) else line for line in safe(text).split("\n")]
 
 
+@dataclass(frozen=True)
+class Checked:
+    """What ingest checked a note against, for its claim to name."""
+
+    anchor: str = "none"  # the first file it cites that's there now, at the commit it was checked at
+    session: str | None = None  # the digest of the session it was left in, if ingest read one
+
+
 def new_claim(
     note: Note,
     now: datetime,
     *,
-    anchor: str = "none",
+    checked: Checked,
     supersedes: tuple[str, ...] = (),
     relation: str | None = None,
 ) -> Claim:
     agent = safe(note.agent["name"]).replace("\n", " ")
     source = f"{note.id} ({agent}, {note.time:%Y-%m-%d})"
     replaced = ", ".join(supersedes) or "none"
-    meta = f"- source: {source} · anchor: {anchor} · verified: {now:%Y-%m-%d} · supersedes: {replaced}"
-    return Claim((f"### {_title(note.text)}", *_body(note.text), meta + (f" · {relation}" if relation else "")))
+    meta = f"- source: {source} · anchor: {checked.anchor} · verified: {now:%Y-%m-%d} · supersedes: {replaced}"
+    meta += (f" · {relation}" if relation else "") + (f" · session: {checked.session}" if checked.session else "")
+    return Claim((f"### {_title(note.text)}", *_body(note.text), meta))
 
 
 def ideas_page(text: str | None) -> Page:
