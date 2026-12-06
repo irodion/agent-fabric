@@ -17,14 +17,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import GITLEAKS, a_stub, install_kb_go, read_only
+from conftest import GITLEAKS, LOCKED_INDEX, a_stub, install_kb_go, read_only, stand_in_kb_go
 from test_loops import listed
 from test_tracker import MINUTE, SECOND, T0, Source, feed, shell, turn
 
 from agent_fabric import cli, snapshot
 from agent_fabric.capture import Transcript
 from agent_fabric.digester import BATCH, RETRY, Digester, run
-from agent_fabric.paths import index_db, state_db, uv_bin_dir
+from agent_fabric.paths import index_db, state_db
 from agent_fabric.tracker import IDLE, Tracker, connect
 from agent_fabric.workspaces import Workspace
 from agent_fabric.writer import Written
@@ -159,7 +159,7 @@ def test_a_committed_digest_is_listed_where_the_index_cant_be_written(lab: Lab, 
     [written] = lab.step(LATER)
     assert written.where == "wiki"
 
-    with read_only(index_db(lab.env).parent):
+    with read_only(index_db(lab.env)):
         sessions = in_repo(kb_go, lab, "sessions")
         catchup = in_repo(kb_go, lab, "catchup")
 
@@ -175,7 +175,7 @@ def test_an_index_that_cant_be_brought_up_to_date_leaves_each_digest_written_and
     lab: Lab, caplog: pytest.LogCaptureFixture
 ) -> None:
     allow(lab.env)
-    a_stub(uv_bin_dir(lab.env), "kb-go", "#!/bin/sh\necho 'kb index: database is locked' >&2\nexit 1\n")
+    stand_in_kb_go(lab.env, f"#!/bin/sh\n{LOCKED_INDEX}")
     a_session(lab)
 
     with caplog.at_level(logging.WARNING, logger="agent_fabric.digester"):
@@ -200,8 +200,7 @@ def test_one_workspaces_index_that_cant_be_brought_up_to_date_is_logged_once_bes
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(f'[[workspace]]\nroot = "{root}"\n')
     # The default workspace's index can't be brought up to date; the root's, in kb's data under workspaces/, can.
-    locked = "case $2 in */workspaces/*) exit 0 ;; esac\necho 'kb index: database is locked' >&2\nexit 1\n"
-    a_stub(uv_bin_dir(lab.env), "kb-go", f"#!/bin/sh\n{locked}")
+    stand_in_kb_go(lab.env, f"#!/bin/sh\ncase $2 in */workspaces/*) exit 0 ;; esac\n{LOCKED_INDEX}")
     lab.source.add("s2", cwd=str(root / "notes"))
     turn(lab.source, "s2", T0)
     a_session(lab)

@@ -195,11 +195,7 @@ func TestKbGoIndexKeepsTheIndexCurrentForAReaderThatCantWriteIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(index), 0o755) })
-	kb := filepath.Join(ctx.Cwd, "kb") // whose kb paths names that index
-	paths := `{"pages": ["` + ctx.Cwd + `"], "index": "` + index + `"}`
-	if err := os.WriteFile(kb, []byte("#!/bin/sh\necho '"+paths+"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	ctx.KB = fakeKB(t, "echo '{\"pages\": [\""+ctx.Cwd+"\"], \"index\": \""+index+"\"}'\n") // kb paths, naming it
 	for word, want := range map[string]string{"B": "wiki/projects/b.md", "A": ""} {
 		var stdout, stderr bytes.Buffer
 		code := cli.Run([]string{"search", word}, ctx, &stdout, &stderr)

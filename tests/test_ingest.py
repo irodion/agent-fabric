@@ -8,7 +8,19 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from conftest import BRANCH, LEAK, PAGE, PROJECT, FakeBackend, Kb, Lab, a_stub, install_kb_go, read_only
+from conftest import (
+    BRANCH,
+    LEAK,
+    LOCKED_INDEX,
+    PAGE,
+    PROJECT,
+    FakeBackend,
+    Kb,
+    Lab,
+    install_kb_go,
+    read_only,
+    stand_in_kb_go,
+)
 from test_digest import T0, message, meta
 
 from agent_fabric.backends import BackendError, InvalidAnswer, Question
@@ -17,7 +29,7 @@ from agent_fabric.digest import render
 from agent_fabric.frontmatter import line
 from agent_fabric.inbox import Inbox
 from agent_fabric.notes import Note, parse
-from agent_fabric.paths import config_file, index_db, uv_bin_dir
+from agent_fabric.paths import config_file, index_db
 from agent_fabric.wikirepo import Git, GitError
 from agent_fabric.workspaces import Workspace
 from agent_fabric.writer import Digest, write
@@ -245,35 +257,21 @@ def test_after_the_merge_a_filed_note_moves_to_done_and_the_next_run_starts_a_ne
     assert set(lab.manifest("ingest/2026-11-01", "2026-11-01")["outcomes"]) == set(extra)  # type: ignore[call-overload]
 
 
-def test_a_page_filed_on_a_merged_branch_is_found_where_the_index_cant_be_written(lab: Lab) -> None:
-    # The run after the merge is the first of kb's to see it, and keeps the index current for a search from an
-    # agent's sandbox, with none run outside it first (docs/design.md §4.9).
-    env = {"HOME": str(lab.kb.home), **lab.kb.env}
-    install_kb_go(env, lab.kb.kb_go)
+@pytest.mark.parametrize("stopped", [False, True], ids=["finished", "stopped-partway"])
+def test_a_page_filed_on_a_merged_branch_is_found_where_the_index_cant_be_written(lab: Lab, stopped: bool) -> None:
+    # The run after the merge is the first of kb's to see it, even stopped partway, and keeps the index current for a
+    # search from an agent's sandbox, with none run outside it first (docs/design.md §4.9).
+    install_kb_go(lab.kb.environ, lab.kb.kb_go)
     three_notes(lab)
     assert lab.kb("ingest").exit_code == 0
     lab.merge()
+    if stopped:
+        [lab.leave("gotcha", f"new trap number {n}") for n in range(3)]
+        lab.fake.script["new trap number 2"] = BackendError("login expired")
 
-    assert lab.kb("ingest").exit_code == 0
+    assert lab.kb("ingest").exit_code == int(stopped)
 
-    with read_only(index_db(env).parent):
-        found = lab.kb("search", "sandbox")
-    assert found.exit_code == 0, found.stderr
-    assert f"\n{PAGE}\n" in found.stdout
-
-
-def test_a_run_stopped_partway_still_keeps_the_index_current_with_a_merged_branch(lab: Lab) -> None:
-    env = {"HOME": str(lab.kb.home), **lab.kb.env}
-    install_kb_go(env, lab.kb.kb_go)
-    three_notes(lab)
-    assert lab.kb("ingest").exit_code == 0
-    lab.merge()
-    [lab.leave("gotcha", f"new trap number {n}") for n in range(3)]
-    lab.fake.script["new trap number 2"] = BackendError("login expired")
-
-    assert lab.kb("ingest").exit_code == 1
-
-    with read_only(index_db(env).parent):
+    with read_only(index_db(lab.kb.environ)):
         found = lab.kb("search", "sandbox")
     assert found.exit_code == 0, found.stderr
     assert f"\n{PAGE}\n" in found.stdout
@@ -281,34 +279,29 @@ def test_a_run_stopped_partway_still_keeps_the_index_current_with_a_merged_branc
 
 def test_the_index_is_brought_up_to_date_once_the_run_lets_go_of_its_lock(lab: Lab) -> None:
     # So a timer's run that starts meanwhile isn't refused as busy.
-    env = {"HOME": str(lab.kb.home), **lab.kb.env}
-    lock = Workspace(None).lock(env)
+    lock, took = Workspace(None).lock(lab.kb.environ), lab.kb.home / "kb-go took the lock"
     takes_the_lock = (
-        "#!/usr/bin/env python3\nimport fcntl, sys\n"
+        "#!/usr/bin/env python3\nimport fcntl, pathlib, sys\n"
         f"with open({str(lock)!r}, 'a') as held:\n"
         "    try:\n        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
         "    except OSError:\n        sys.exit('kb index: the ingest lock is held')\n"
+        f"pathlib.Path({str(took)!r}).touch()\n"
     )
-    a_stub(uv_bin_dir(env), "kb-go", takes_the_lock)
+    stand_in_kb_go(lab.kb.environ, takes_the_lock)
     three_notes(lab)
 
     result = lab.kb("ingest")
 
     assert result.exit_code == 0, result.stderr
     assert "search index" not in result.stdout
+    assert took.exists()
 
 
 def test_a_run_interrupted_stops_at_once_without_the_index(lab: Lab) -> None:
-    env = {"HOME": str(lab.kb.home), **lab.kb.env}
     ran = lab.kb.home / "kb-go ran"
-    a_stub(uv_bin_dir(env), "kb-go", f"#!/bin/sh\ntouch '{ran}'\n")
+    stand_in_kb_go(lab.kb.environ, f"#!/bin/sh\ntouch '{ran}'\n")
     three_notes(lab)
-
-    class Interrupted(FakeBackend):
-        def answer(self, state: str, questions: list[Question]) -> object:
-            raise KeyboardInterrupt  # as Ctrl-C while the model is asked
-
-    lab.kb.backend = Interrupted()
+    lab.fake.script["the wiki stays local"] = KeyboardInterrupt()  # as Ctrl-C while the model is asked
 
     with pytest.raises(KeyboardInterrupt):
         lab.kb("ingest")
@@ -316,8 +309,7 @@ def test_a_run_interrupted_stops_at_once_without_the_index(lab: Lab) -> None:
 
 
 def test_an_index_that_cant_be_brought_up_to_date_leaves_the_run_as_it_went_and_says_so(lab: Lab) -> None:
-    env = {"HOME": str(lab.kb.home), **lab.kb.env}
-    a_stub(uv_bin_dir(env), "kb-go", "#!/bin/sh\necho 'kb index: database is locked' >&2\nexit 1\n")
+    stand_in_kb_go(lab.kb.environ, f"#!/bin/sh\n{LOCKED_INDEX}")
     three_notes(lab)
 
     result = lab.kb("ingest")

@@ -384,18 +384,19 @@ def ingest(
     if dry_run:
         return _pass(ctx, workspace, project, dry_run=True)
     ctx = replace(ctx, backend=_backend(ctx, workspace, backend))
+    with _lock(workspace.lock(ctx.env)):  # Busy here: the run that holds it keeps the index current
+        try:
+            done: tuple[int, str] | Exception = _pass(ctx, workspace, project, dry_run=False)
+        except Exception as error:  # not an interrupt, which stops at once
+            done = error
     # Whatever the run did, stopped partway too: a run is the first of kb's to see a branch merged by hand, whose
     # pages a search from an agent's sandbox reads only from an index kept current outside it (§4.9). After the lock,
-    # so a run that starts meanwhile isn't refused; not after an interrupt, which stops at once.
-    try:
-        with _lock(workspace.lock(ctx.env)):
-            code, report = _pass(ctx, workspace, project, dry_run=False)
-    except Busy:
-        raise  # the run that holds the lock keeps the index current
-    except Exception:
-        searchindex.update(workspace, ctx.env)  # stopped, it says only why it stopped
-        raise
-    if (why := searchindex.update(workspace, ctx.env)) is not None:
+    # so a run that starts meanwhile isn't refused.
+    why = searchindex.update(workspace, ctx.env)
+    if isinstance(done, Exception):
+        raise done  # it says only why it stopped
+    code, report = done
+    if why is not None:
         report += f"kb ingest: the search index wasn't brought up to date: {why}\n"
     return code, report
 

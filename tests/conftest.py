@@ -170,21 +170,24 @@ def install_kb_go(env: Mapping[str, str], binary: Path) -> None:
     (folder / "kb-go").symlink_to(binary)
 
 
+def stand_in_kb_go(env: Mapping[str, str], script: str) -> None:
+    """A stand-in kb-go running `script` where scripts/install.sh builds the real one."""
+    a_stub(uv_bin_dir(env), "kb-go", script)
+
+
+LOCKED_INDEX = "echo 'kb index: database is locked' >&2\nexit 1\n"  # a stand-in kb-go's index that can't be written
+
+
 @contextlib.contextmanager
-def read_only(data: Path) -> Iterator[None]:
-    """kb's data folder as an agent's sandbox has it: its search index, where there's one, and the folder can't be
-    written."""
-    index = data / "index.db"
-    indexed = index.exists()
-    if indexed:
-        index.chmod(0o444)
-    data.chmod(0o555)
+def read_only(index: Path) -> Iterator[None]:
+    """A search index, and kb's data folder that holds it, as an agent's sandbox has them: neither can be written."""
+    index.chmod(0o444)
+    index.parent.chmod(0o555)
     try:
         yield
     finally:
-        data.chmod(0o755)
-        if indexed:
-            index.chmod(0o644)
+        index.parent.chmod(0o755)
+        index.chmod(0o644)
 
 
 def go_env(source: Path) -> dict[str, str]:
@@ -239,8 +242,13 @@ class Kb:
         binary: Path = self.request.getfixturevalue("kb_go")
         return binary
 
+    @property
+    def environ(self) -> dict[str, str]:
+        """The environment kb runs with: the test's home, and what the test set."""
+        return {"HOME": str(self.home), **self.env}
+
     def __call__(self, *argv: str, stdin: str = "") -> Result:
-        env = {"HOME": str(self.home), **self.env}
+        env = self.environ
         if argv[:1] and argv[0] in GO_COMMANDS:  # as kb's main hands them over
             return self._go(argv, env, stdin)
         context = Context(env=env, cwd=self.cwd, stdin=io.StringIO(stdin), now=self.now, backend=self.backend)
@@ -275,7 +283,7 @@ class FakeBackend:
 
     A script's value maps a question's kind or its full id to an answer, or is an exception to raise."""
 
-    script: dict[str, Mapping[str, object] | Exception] = field(default_factory=dict)
+    script: dict[str, Mapping[str, object] | BaseException] = field(default_factory=dict)
     calls: list[tuple[str, list[Question]]] = field(default_factory=list)
 
     def answer(self, state: str, questions: list[Question]) -> object:
@@ -283,7 +291,7 @@ class FakeBackend:
         planned: Mapping[str, object] = {}
         for fragment, plan in self.script.items():
             if fragment in state:
-                if isinstance(plan, Exception):
+                if isinstance(plan, BaseException):
                     raise plan
                 planned = plan
         return {q.id: planned.get(q.id, planned.get(q.kind, DEFAULTS[q.kind])) for q in questions}
@@ -306,9 +314,8 @@ class Lab:
         return self.kb.home / ".local" / "share" / "agent-fabric" / "inbox"
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
-        env = {"HOME": str(self.kb.home), **self.kb.env}
         done = subprocess.run(
-            ["git", *args], cwd=cwd or self.repo, env=env, capture_output=True, text=True, check=True
+            ["git", *args], cwd=cwd or self.repo, env=self.kb.environ, capture_output=True, text=True, check=True
         )
         return done.stdout
 
