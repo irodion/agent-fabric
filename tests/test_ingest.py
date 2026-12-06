@@ -5,12 +5,16 @@ import json
 import os
 import shutil
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from conftest import BRANCH, LEAK, PAGE, PROJECT, FakeBackend, Kb, Lab
+from test_digest import T0, message, meta
 
 from agent_fabric.backends import BackendError, InvalidAnswer, Question
-from agent_fabric.frontmatter import flow
+from agent_fabric.digest import path as digest_path
+from agent_fabric.digest import render
+from agent_fabric.frontmatter import line
 from agent_fabric.inbox import Inbox
 from agent_fabric.notes import Note, parse
 from agent_fabric.paths import config_file
@@ -1918,25 +1922,48 @@ THREAD = "01a2223d-099a-7af3-b499-9f7e0c4d5e6f"  # a Codex thread id, as CODEX_T
 DIGEST = f"raw/sessions/{PROJECT}/2026/10/2026-10-31-codex-0c4d5e6f.md"
 
 
-def session_digest(
-    lab: Lab, body: str, *, session: str = f"codex:{THREAD}", path: str = DIGEST, project: str = PROJECT
-) -> None:
+def commit_digest(lab: Lab, text: str, path: str, project: str) -> None:
     """A finished session's digest, committed to the wiki's main as fabricd's writer commits it."""
-    text = (
-        f'---\nschema: "fabric.digest/1"\nsession: {flow(session)}\nagent: "codex"\n'
-        f"project: {flow(project)}\nrevision: 1\n---\n{body}"
-    )
     env = {"HOME": str(lab.kb.home), **lab.kb.env}
     assert write(Workspace(None), env, lab.kb.now, Digest(text, path, project, headless=False)).committed
 
 
-def leave_in_session(lab: Lab, kind: str, text: str, *refs: str, thread: str = THREAD) -> str:
+def session_digest(
+    lab: Lab, body: str, *, session: str = f"codex:{THREAD}", path: str = DIGEST, project: str = PROJECT
+) -> None:
+    """A digest with the front matter ingest reads, its body as given."""
+    front = [line("schema", "fabric.digest/1"), line("session", session), line("agent", "codex")]
+    front += [line("project", project), line("revision", 1)]
+    commit_digest(lab, "---\n" + "".join(f"{entry}\n" for entry in front) + f"---\n{body}", path, project)
+
+
+def leave_in_session(lab: Lab, kind: str, text: str) -> str:
     """A note Codex left during its session, which `kb note` links to it."""
-    lab.kb.env["CODEX_THREAD_ID"] = thread
-    try:
-        return lab.leave(kind, text, *refs)
-    finally:
-        del lab.kb.env["CODEX_THREAD_ID"]
+    with mock.patch.dict(lab.kb.env, CODEX_THREAD_ID=THREAD):
+        return lab.leave(kind, text)
+
+
+def allow(lab: Lab, *projects: str) -> None:
+    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
+    config.write_text(f"[publish]\nallow = {json.dumps([PROJECT, *projects], ensure_ascii=False)}\n")
+
+
+def asks_session(questions: list[Question]) -> bool:
+    return "session" in {question.id for question in questions}
+
+
+def test_a_digest_as_fabricd_renders_it_and_names_its_file_is_found(lab: Lab) -> None:
+    session = meta(id=f"codex:{THREAD}", agent="codex", cwd=str(lab.repo))
+    said = [message(0, "user", "Make the DB tests pass."), message(1, "assistant", "They need the DB socket.")]
+    named = digest_path(session, PROJECT, T0)
+    commit_digest(lab, render(session, said, [], project=PROJECT, revision=1), named, PROJECT)
+    note = leave_in_session(lab, "fix", "the DB tests need the DB socket")
+
+    run_a_week_later(lab)
+
+    state, questions = lab.fake.calls[0]
+    assert ("They need the DB socket." in state, asks_session(questions)) == (True, True)
+    assert claim_lines(lab.show("ingest/2026-11-08", PAGE), note)[-1].endswith(f" · session: {named}")
 
 
 def test_the_model_sees_the_digest_of_the_session_a_note_was_left_in_and_the_claim_names_it(lab: Lab) -> None:
@@ -1947,7 +1974,7 @@ def test_the_model_sees_the_digest_of_the_session_a_note_was_left_in_and_the_cla
 
     state, questions = lab.fake.calls[0]
     assert "> The DB fixture needs a socket, so I ran -m 'not db'.\n" in state
-    assert "session" in {question.id for question in questions}
+    assert asks_session(questions)
     assert claim_lines(lab.show("ingest/2026-11-08", PAGE), note)[-1].endswith(f" · session: {DIGEST}")
 
 
@@ -1970,7 +1997,7 @@ def test_a_digest_whose_file_name_ends_like_the_sessions_but_is_another_sessions
     run_a_week_later(lab)
 
     state, questions = lab.fake.calls[0]
-    assert ("Another session's work" in state, "session" in {question.id for question in questions}) == (False, False)
+    assert ("Another session's work" in state, asks_session(questions)) == (False, False)
 
 
 def test_a_digest_committed_to_main_after_the_review_branch_began_is_read(lab: Lab) -> None:
@@ -1985,17 +2012,16 @@ def test_a_digest_committed_to_main_after_the_review_branch_began_is_read(lab: L
 
 
 def test_a_digest_of_a_project_no_longer_allowed_is_not_sent(lab: Lab) -> None:
-    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
-    config.write_text(f'[publish]\nallow = ["{PROJECT}", "github.com/me/other"]\n')
+    allow(lab, "github.com/me/other")
     other = "raw/sessions/github.com/me/other/2026/10/2026-10-31-codex-0c4d5e6f.md"
     session_digest(lab, "## Final message\n\n> Work in the other repo.\n", path=other, project="github.com/me/other")
-    config.write_text(f'[publish]\nallow = ["{PROJECT}"]\n')
+    allow(lab)
     leave_in_session(lab, "gotcha", "the other repo's client needs the proj server running")
 
     run_a_week_later(lab)
 
     state, questions = lab.fake.calls[0]
-    assert ("Work in the other repo" in state, "session" in {question.id for question in questions}) == (False, False)
+    assert ("Work in the other repo" in state, asks_session(questions)) == (False, False)
 
 
 def test_a_digest_gitleaks_flags_is_withheld_and_its_note_is_still_decided(lab: Lab) -> None:
@@ -2008,7 +2034,7 @@ def test_a_digest_gitleaks_flags_is_withheld_and_its_note_is_still_decided(lab: 
     run_a_week_later(lab)
 
     state, questions = lab.fake.calls[0]
-    assert (LEAK in state, "session" in {question.id for question in questions}) == (False, False)
+    assert (LEAK in state, asks_session(questions)) == (False, False)
     assert lab.manifest("ingest/2026-11-08", "2026-11-08")["outcomes"][note]["action"] == "add"  # type: ignore[index]
     review = lab.show("ingest/2026-11-08", "manifests/2026-11-08.md")
     assert f"- excerpt withheld, gitleaks flagged it: {DIGEST}\n" in review
@@ -2034,7 +2060,7 @@ def test_a_note_whose_session_has_no_digest_yet_is_decided_without_one(lab: Lab)
 
     run_a_week_later(lab)
 
-    assert "session" not in {question.id for question in lab.fake.calls[0][1]}
+    assert not asks_session(lab.fake.calls[0][1])
     assert claim_lines(lab.show("ingest/2026-11-08", PAGE), note)[-1].endswith(" · supersedes: none")
 
 
@@ -2055,11 +2081,10 @@ def test_a_claim_naming_its_session_is_still_a_claim_a_later_note_can_replace(la
 def test_a_digest_of_a_project_no_longer_allowed_is_not_sent_though_an_allowed_one_shares_its_folder(
     lab: Lab,
 ) -> None:
-    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
-    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/srv/foo bar", "/srv/foo-bar"]\n')
+    allow(lab, "/srv/foo bar", "/srv/foo-bar")
     shared = "raw/sessions/srv/foo-bar/2026/10/2026-10-31-codex-0c4d5e6f.md"  # both ids make this folder
     session_digest(lab, "## Final message\n\n> Work in foo bar.\n", path=shared, project="/srv/foo bar")
-    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/srv/foo-bar"]\n')
+    allow(lab, "/srv/foo-bar")
     leave_in_session(lab, "gotcha", "the foo bar client needs the proj server running")
 
     run_a_week_later(lab)
@@ -2072,8 +2097,7 @@ def test_a_digest_of_a_project_no_longer_allowed_is_not_sent_though_an_allowed_o
     [("/srv/café 😀", "srv/caf"), ("/srv/password=1", "srv/password-1")],  # an escape; a value redaction hides
 )
 def test_a_digest_of_an_allowed_project_is_found_whatever_its_id_holds(lab: Lab, project: str, folder: str) -> None:
-    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
-    config.write_text(f'[publish]\nallow = ["{PROJECT}", "{project}"]\n')
+    allow(lab, project)
     path = f"raw/sessions/{folder}/2026/10/2026-10-31-codex-0c4d5e6f.md"
     session_digest(lab, "## Final message\n\n> Work there.\n", path=path, project=project)
     leave_in_session(lab, "gotcha", "the client there needs the proj server running")
@@ -2084,11 +2108,10 @@ def test_a_digest_of_an_allowed_project_is_found_whatever_its_id_holds(lab: Lab,
 
 
 def test_a_digest_of_another_home_is_not_sent_though_its_id_redacts_like_an_allowed_ones(lab: Lab) -> None:
-    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
-    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/home/bob/code/x"]\n')
+    allow(lab, "/home/bob/code/x")
     path = "raw/sessions/home/bob/code/x/2026/10/2026-10-31-codex-0c4d5e6f.md"
     session_digest(lab, "## Final message\n\n> Work in Bob's home.\n", path=path, project="/home/bob/code/x")
-    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/home/alice/code/x"]\n')  # both are ~/code/x redacted
+    allow(lab, "/home/alice/code/x")  # both are ~/code/x redacted
     leave_in_session(lab, "gotcha", "the x client needs the proj server running")
 
     run_a_week_later(lab)
