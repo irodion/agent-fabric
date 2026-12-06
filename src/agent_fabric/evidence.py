@@ -10,7 +10,7 @@ recognisable, such as a private key's end marker."""
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -165,10 +165,14 @@ def _session_of(head: list[str]) -> str | None:
     return value.rsplit(":", 1)[-1] if isinstance(value, str) else None
 
 
-def _of_allowed(name: str, head: list[str], allowed: Iterable[str]) -> bool:
+def _of_allowed(name: str, head: list[str], allowed: tuple[str, ...]) -> bool:
     """Whether a digest is of a project on the allow list: in that project's folder, and naming it as the writer wrote
     it, encoded and then redacted. Either alone can match another project, which a digest of a project that left the
-    list would reach the model by: two ids can share a folder, and two can redact alike, as two users' homes do."""
+    list would reach the model by: two ids can share a folder, and two can redact alike, as two users' homes do.
+
+    Both together are exact for an id named by a remote, which both keep whole. Two ids named by their folders can
+    still pass as one where they differ only in what both drop, such as `/home/bob/x` and `/home/bob-/x`: the digest
+    keeps no exact id to tell them apart (§4.7, decided 2026-12-06)."""
     return any(
         f"{PurePosixPath(name).parents[2]}/" == sessions_folder(project)  # `<folder>/<yyyy>/<mm>/<file>`
         and redact(f"project: {flow(project)}") in head
@@ -176,7 +180,7 @@ def _of_allowed(name: str, head: list[str], allowed: Iterable[str]) -> bool:
     )
 
 
-def session(note: Note, wiki: Git, allowed: Iterable[str], env: Mapping[str, str]) -> SessionEvidence | None:
+def session(note: Note, wiki: Git, allowed: tuple[str, ...], env: Mapping[str, str]) -> SessionEvidence | None:
     """The digest of the session the note was left in, from the wiki's main, which fabricd's writer commits to: an
     ingest branch began before the digests written since. A note names its session where its agent sets a variable
     for it (§4.10), and a digest is found by its file name's end and then by the id in it. Only a digest of a project
