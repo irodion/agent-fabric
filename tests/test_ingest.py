@@ -262,6 +262,23 @@ def test_a_page_filed_on_a_merged_branch_is_found_where_the_index_cant_be_writte
     assert f"\n{PAGE}\n" in found.stdout
 
 
+def test_a_run_stopped_partway_still_keeps_the_index_current_with_a_merged_branch(lab: Lab) -> None:
+    env = {"HOME": str(lab.kb.home), **lab.kb.env}
+    install_kb_go(env, lab.kb.kb_go)
+    three_notes(lab)
+    assert lab.kb("ingest").exit_code == 0
+    lab.merge()
+    [lab.leave("gotcha", f"new trap number {n}") for n in range(3)]
+    lab.fake.script["new trap number 2"] = BackendError("login expired")
+
+    assert lab.kb("ingest").exit_code == 1
+
+    with read_only(index_db(env).parent):
+        found = lab.kb("search", "sandbox")
+    assert found.exit_code == 0, found.stderr
+    assert f"\n{PAGE}\n" in found.stdout
+
+
 def test_an_index_that_cant_be_brought_up_to_date_leaves_the_run_as_it_went_and_says_so(lab: Lab) -> None:
     env = {"HOME": str(lab.kb.home), **lab.kb.env}
     a_stub(uv_bin_dir(env), "kb-go", "#!/bin/sh\necho 'kb index: database is locked' >&2\nexit 1\n")

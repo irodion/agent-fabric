@@ -385,10 +385,14 @@ def ingest(
         return _pass(ctx, workspace, project, dry_run=True)
     ctx = replace(ctx, backend=_backend(ctx, workspace, backend))
     with _lock(workspace.lock(ctx.env)):
-        code, report = _pass(ctx, workspace, project, dry_run=False)
-    # Whatever the run did: a run is the first of kb's to see a branch merged by hand, whose pages a search from an
-    # agent's sandbox reads only from an index kept current outside it (§4.9).
-    if (why := searchindex.update(workspace, ctx.env)) is not None:
+        try:
+            code, report = _pass(ctx, workspace, project, dry_run=False)
+        finally:
+            # Whatever the run did, stopped partway too: a run is the first of kb's to see a branch merged by hand,
+            # whose pages a search from an agent's sandbox reads only from an index kept current outside it (§4.9).
+            # Stopped, it says only why it stopped.
+            why = searchindex.update(workspace, ctx.env)
+    if why is not None:
         report += f"kb ingest: the search index wasn't brought up to date: {why}\n"
     return code, report
 

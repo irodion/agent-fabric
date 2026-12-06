@@ -1166,14 +1166,14 @@ can't read is left out, rather than failing every search. A search from an agent
 `workspace-write`, say) reads the index as the last process outside left it, which on the devbox was six days behind
 the wiki's `main` (2026-12-06), so the writers bring it up to date after they write (decided 2026-12-06): fabricd's
 digester once a step, in each workspace it wrote a digest in, to the wiki, the local digests or the quarantine, which
-takes a local copy away; and `kb ingest` after each run but a dry one, whatever it did, since a run is the first of
-kb's to see an ingest branch merged by hand. Both run the installed kb-go's `index`, the catch-up a search runs, given
-the index and the page folders `kb paths` names; with no kb-go installed there's no search to keep current. A failure
-leaves the digest or the run as it went: the digester logs it once a reason, ingest says so in its last line, and the
-next write, or a search outside a sandbox, catches the index up. A page merged by hand reaches a sandbox's search with
-the next digest written in its workspace or the next ingest run, whichever comes first, as no hook watches the merge
-(Rodion, 2026-12-06). `list_sessions` and `kb sessions` are built too
-(2026-11-27), over two more tables, `sessions` and `files`, filled from each digest's front matter as the index
+takes a local copy away; and `kb ingest` after each run but a dry one, whatever it did, even stopped partway, since a
+run is the first of kb's to see an ingest branch merged by hand. Both run the installed kb-go's `index`, the catch-up
+a search runs, given the index and the page folders `kb paths` names; with no kb-go installed there's no search to
+keep current. A failure leaves the digest or the run as it went: the digester logs it once a reason for each
+workspace, ingest says so in its last line, and the next write, or a search outside a sandbox, catches the index up. A
+page merged by hand reaches a sandbox's search with the next digest written in its workspace or the next ingest run,
+whichever comes first, as no hook watches the merge (Rodion, 2026-12-06). `list_sessions` and `kb sessions` are built
+too (2026-11-27), over two more tables, `sessions` and `files`, filled from each digest's front matter as the index
 catches up: kb-go is that front matter's one reader, as digest.py is its writer, through `go.yaml.in/yaml/v3`. A
 session row is the digest's path, for `get_page`, its agent, when it ran, its prompts and errors and its last test
 run; `--file` is a file it changed, `--failing-tests` a last run that failed, `--since` its start. With no project,
