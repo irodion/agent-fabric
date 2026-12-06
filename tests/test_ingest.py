@@ -10,6 +10,7 @@ import pytest
 from conftest import BRANCH, LEAK, PAGE, PROJECT, FakeBackend, Kb, Lab
 
 from agent_fabric.backends import BackendError, InvalidAnswer, Question
+from agent_fabric.frontmatter import flow
 from agent_fabric.inbox import Inbox
 from agent_fabric.notes import Note, parse
 from agent_fabric.paths import config_file
@@ -1922,8 +1923,8 @@ def session_digest(
 ) -> None:
     """A finished session's digest, committed to the wiki's main as fabricd's writer commits it."""
     text = (
-        f'---\nschema: "fabric.digest/1"\nsession: {json.dumps(session)}\nagent: "codex"\n'
-        f"project: {json.dumps(project)}\nrevision: 1\n---\n{body}"
+        f'---\nschema: "fabric.digest/1"\nsession: {flow(session)}\nagent: "codex"\n'
+        f"project: {flow(project)}\nrevision: 1\n---\n{body}"
     )
     env = {"HOME": str(lab.kb.home), **lab.kb.env}
     assert write(Workspace(None), env, lab.kb.now, Digest(text, path, project, headless=False)).committed
@@ -2064,3 +2065,32 @@ def test_a_digest_of_a_project_no_longer_allowed_is_not_sent_though_an_allowed_o
     run_a_week_later(lab)
 
     assert "Work in foo bar" not in lab.fake.calls[0][0]
+
+
+@pytest.mark.parametrize(
+    ("project", "folder"),
+    [("/srv/café 😀", "srv/caf"), ("/srv/password=1", "srv/password-1")],  # an escape; a value redaction hides
+)
+def test_a_digest_of_an_allowed_project_is_found_whatever_its_id_holds(lab: Lab, project: str, folder: str) -> None:
+    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
+    config.write_text(f'[publish]\nallow = ["{PROJECT}", "{project}"]\n')
+    path = f"raw/sessions/{folder}/2026/10/2026-10-31-codex-0c4d5e6f.md"
+    session_digest(lab, "## Final message\n\n> Work there.\n", path=path, project=project)
+    leave_in_session(lab, "gotcha", "the client there needs the proj server running")
+
+    run_a_week_later(lab)
+
+    assert "> Work there.\n" in lab.fake.calls[0][0]
+
+
+def test_a_digest_of_another_home_is_not_sent_though_its_id_redacts_like_an_allowed_ones(lab: Lab) -> None:
+    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
+    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/home/bob/code/x"]\n')
+    path = "raw/sessions/home/bob/code/x/2026/10/2026-10-31-codex-0c4d5e6f.md"
+    session_digest(lab, "## Final message\n\n> Work in Bob's home.\n", path=path, project="/home/bob/code/x")
+    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/home/alice/code/x"]\n')  # both are ~/code/x redacted
+    leave_in_session(lab, "gotcha", "the x client needs the proj server running")
+
+    run_a_week_later(lab)
+
+    assert "Work in Bob's home" not in lab.fake.calls[0][0]
