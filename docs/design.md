@@ -1166,9 +1166,10 @@ can't read is left out, rather than failing every search. A search from an agent
 `workspace-write`, say) reads the index as the last process outside left it, which on the devbox was six days behind
 the wiki's `main` (2026-12-06), so the writers bring it up to date after they write (decided 2026-12-06): fabricd's
 digester once a step, in each workspace it wrote a digest in, to the wiki, the local digests or the quarantine, which
-takes a local copy away; and `kb ingest` once each run lets go of its lock, so that a run starting then isn't refused,
-whatever it did, even stopped partway, since a run is the first of kb's to see an ingest branch merged by hand; but
-not a dry run, one refused as busy, as the run under way updates it, or one interrupted, which stops at once. Both run
+takes a local copy away; and `kb ingest` once a run that took its lock lets go of it, so that a run starting then isn't
+refused, whatever it did there, even stopped partway, since a run is the first of kb's to see an ingest branch merged
+by hand; but not a dry run, which takes none, nor one that stopped before taking it (a backend or a lock it can't
+use, or one refused as busy, as the run under way updates it), nor one interrupted, which stops at once. Both run
 the installed kb-go's `index`, the catch-up a search runs, given the index and the page folders `kb paths` names; with
 no kb-go installed there's no search to keep current. A failure leaves the digest or the run as it went: the digester
 logs it once a reason for each workspace, ingest says so in its last line, unless the run stopped and says only why,

@@ -301,7 +301,7 @@ def test_a_run_interrupted_stops_at_once_without_the_index(lab: Lab) -> None:
     ran = lab.kb.home / "kb-go ran"
     stand_in_kb_go(lab.kb.environ, f"#!/bin/sh\ntouch '{ran}'\n")
     three_notes(lab)
-    lab.fake.script["the wiki stays local"] = KeyboardInterrupt()  # as Ctrl-C while the model is asked
+    lab.fake.script["uv needs --cache-dir"] = KeyboardInterrupt()  # as Ctrl-C at the model's first question
 
     with pytest.raises(KeyboardInterrupt):
         lab.kb("ingest")
