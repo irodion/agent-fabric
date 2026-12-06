@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from agent_fabric.capture import Message, SessionMeta
+from agent_fabric.frontmatter import clean, flow
 from agent_fabric.normalize import ERRORS, Action, events, shows_files
 from agent_fabric.pages import name_part, sessions_folder, short_id
 from agent_fabric.snapshot import MAX_DIFF, Snapshot, added_lines, parse
@@ -201,7 +202,7 @@ def summary(meta: SessionMeta, messages: Sequence[Message]) -> Summary:
     shells = [(event.ordinal, action) for event in events(meta, said) for action in event.actions]
     tests = [run for ordinal, action in shells if action.kind == "shell" and (run := test_run(ordinal, action))]
     line = _test_line(tests[-1]).removeprefix("- ") if tests else ""
-    return Summary(_clean(prompt.strip().split("\n", 1)[0]), _clean(line))  # as render's: SQLite takes only UTF-8
+    return Summary(clean(prompt.strip().split("\n", 1)[0]), clean(line))  # as render's: SQLite takes only UTF-8
 
 
 def render(
@@ -276,8 +277,8 @@ def render(
             "[the final message cut to fit: kb show {session}#" + str(final.ordinal if final else "") + "]",
         ),
     ]
-    sections = [_Section(s.title, tuple(map(_clean, s.head)), tuple(map(_clean, s.entries)), s.cut) for s in sections]
-    head = "---\n" + "".join(f"{key}: {_yaml(value)}\n" for key, value in front.items()) + "---\n"
+    sections = [_Section(s.title, tuple(map(clean, s.head)), tuple(map(clean, s.entries)), s.cut) for s in sections]
+    head = "---\n" + "".join(f"{key}: {flow(value)}\n" for key, value in front.items()) + "---\n"
     body = _fit(sections, HARD_CAP - len(head.encode()), meta.id)
     if len(head.encode()) + len(body.encode()) > HARD_CAP:
         # Typed prompts alone are over it: say so, for whoever writes the digest.
@@ -641,29 +642,6 @@ def _utc(stamp: datetime | None) -> datetime:
 
 def _when(stamp: datetime) -> str:
     return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _yaml(value: object) -> str:
-    r"""YAML in flow style: JSON for every scalar and list, which YAML reads as it is, with bare keys for a map.
-
-    Only printable ASCII is left as it is. JSON leaves DEL and C1 controls raw, which YAML forbids, and writes a
-    character past U+FFFF as two `\u` halves, which YAML reads as two broken characters; YAML's own `\U` is one."""
-    if isinstance(value, dict):
-        return "{" + ", ".join(f"{key}: {_yaml(item)}" for key, item in value.items()) + "}"
-    value = _clean(value) if isinstance(value, str) else value
-    return "".join(_escape(char) for char in json.dumps(value, ensure_ascii=False))
-
-
-def _escape(char: str) -> str:
-    code = ord(char)
-    if code < 0x7F:
-        return char  # JSON has escaped the controls below 0x20 already
-    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
-
-
-def _clean(text: str) -> str:
-    """Text as UTF-8 can hold it: a lone surrogate, half an emoji an agent cut by UTF-16 length, becomes U+FFFD."""
-    return text.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
 
 
 def _inline(text: str) -> str:
