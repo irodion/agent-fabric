@@ -2011,6 +2011,7 @@ def test_a_digest_gitleaks_flags_is_withheld_and_its_note_is_still_decided(lab: 
     assert lab.manifest("ingest/2026-11-08", "2026-11-08")["outcomes"][note]["action"] == "add"  # type: ignore[index]
     review = lab.show("ingest/2026-11-08", "manifests/2026-11-08.md")
     assert f"- excerpt withheld, gitleaks flagged it: {DIGEST}\n" in review
+    assert claim_lines(lab.show("ingest/2026-11-08", PAGE), note)[-1].endswith(" · supersedes: none")  # unchecked
 
 
 def test_a_digest_over_20000_characters_reaches_the_model_as_its_head_and_its_tail(lab: Lab) -> None:
@@ -2048,3 +2049,18 @@ def test_a_claim_naming_its_session_is_still_a_claim_a_later_note_can_replace(la
 
     assert f"claim-{old}" in {question.id for question in asked(lab, "UV_NO_SYNC")[1]}
     assert f"- superseded by: {new} (2026-11-16)" in lab.show("ingest/2026-11-16", PAGE)
+
+
+def test_a_digest_of_a_project_no_longer_allowed_is_not_sent_though_an_allowed_one_shares_its_folder(
+    lab: Lab,
+) -> None:
+    config = lab.kb.home / ".config" / "agent-fabric" / "config.toml"
+    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/srv/foo bar", "/srv/foo-bar"]\n')
+    shared = "raw/sessions/srv/foo-bar/2026/10/2026-10-31-codex-0c4d5e6f.md"  # both ids make this folder
+    session_digest(lab, "## Final message\n\n> Work in foo bar.\n", path=shared, project="/srv/foo bar")
+    config.write_text(f'[publish]\nallow = ["{PROJECT}", "/srv/foo-bar"]\n')
+    leave_in_session(lab, "gotcha", "the foo bar client needs the proj server running")
+
+    run_a_week_later(lab)
+
+    assert "Work in foo bar" not in lab.fake.calls[0][0]

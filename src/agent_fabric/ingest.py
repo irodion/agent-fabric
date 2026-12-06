@@ -219,7 +219,8 @@ def _work_on(backend: Backend, tree: Git, note: Note, allowed: tuple[str, ...], 
     if answers is None:
         return {"failed": "no valid answer"}
     decision = decide(answers)
-    _file(page, clean, decision, Checked(redact(evidence.anchor), digest.path if digest else None), ctx)
+    seen = digest.path if digest and digest.excerpt is not None else None  # a withheld digest checked nothing
+    _file(page, clean, decision, Checked(redact(evidence.anchor), seen), ctx)
     if decision.action not in ("skip", "duplicate"):
         _write(tree, page_path(clean.scope), page.render())
     _write(tree, raw_path(clean), render(clean))

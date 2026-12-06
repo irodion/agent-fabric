@@ -719,9 +719,11 @@ small local model can run the same job as a hosted one: the move changes one set
    already recorded.
    A note that names its session (§4.10: Claude Code's and Codex's do) is also checked against that session's digest
    (2026-12-06). It's read from the wiki's `main`, where the digester commits, since an ingest branch began before the
-   digests written since, and found by the session id in it, which for Codex follows `codex:`. Only a digest of a
-   project still on the allow list counts: one stays in the wiki after its project leaves the list, but goes to no
-   model. It's redacted and scanned whole like a file, and one gitleaks flags is withheld, named on the review list. The
+   digests written since, and found by the session id in it, which for Codex follows `codex:`. Only a digest whose
+   front matter names a project still on the allow list counts, not one whose folder only looks like it, as two ids
+   can share a folder: a digest stays in the wiki after its project leaves the list, but goes to no model. It's
+   redacted and scanned whole like a file, and one gitleaks flags is withheld, named on the review list, and not named
+   by the claim, as it checked nothing. The
    model sees it whole up to 20,000 characters, which covers most digests, and otherwise its first and last 10,000,
    which hold the front matter and prompts, and the commits and final message, with a pointer to the rest. A session
    whose digest isn't written yet, such as one still running, gives none, and the note is decided without it.
