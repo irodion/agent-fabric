@@ -232,7 +232,8 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	flow(t, repo, "rebased", "rebased", "cccc") // rebase-merged: its commit is on main, its branch still here
 	run(t, repo, "2026-11-03T00:00:00Z", "git", "cherry-pick", "rebased")
 	flow(t, repo, "odd", "x;echo", "") // a branch name a shell would split, and no session to resume
-	// A stacked run, its base a fixed commit, rebase-merged onto the repo's main line rather than its base: landed.
+	// A stacked run, its base a fixed commit, rebase-merged onto the main line rather than its base: listed until its
+	// branch goes, as patches on the main line don't say the run merged (Rodion's pick).
 	start := strings.TrimSpace(run(t, repo, "", "git", "rev-list", "--max-parents=0", "HEAD"))
 	flow(t, repo, "stacked", "stacked", "dddd")
 	run(t, repo, "2026-11-04T00:00:00Z", "git", "cherry-pick", "stacked")
@@ -294,6 +295,9 @@ EOF
 
 	got := part(t, waiting.List(context.Background(), sources), waiting.PausedFlows)
 	want := []waiting.Item{{
+		Workspace: "default", What: "app: stacked", Detail: "done",
+		Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume dddd",
+	}, {
 		Workspace: "default", What: "app: merged-commit", Detail: "done",
 		Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume eeee",
 	}, {
