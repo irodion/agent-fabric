@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,27 +66,32 @@ type Item struct {
 }
 
 // List reads every part, all at once, as each waits on its own programs; a part that can't be read says why, and the
-// others still come.
+// others still come. The clock is read once, for the whole list: give the same clock to Age.
 func List(call context.Context, sources Sources) []Part {
 	sources.roots, _ = workspace.Roots(sources.Env)
-	now := sources.Clock() // one time for the whole list, read once, as the parts read at once
+	now := sources.Clock()
 	sources.Now = func() time.Time { return now }
-	reads := []func() Part{
-		func() Part { return sources.ingestBranches(call) }, sources.quarantined,
-		func() Part { return sources.greenPullRequests(call) }, func() Part { return sources.pausedFlows(call) },
-		sources.oldStatusNotes,
+	reads := []struct {
+		title string
+		read  func() Part
+	}{
+		{IngestBranches, func() Part { return sources.ingestBranches(call) }},
+		{Quarantined, sources.quarantined},
+		{GreenPullRequests, func() Part { return sources.greenPullRequests(call) }},
+		{PausedFlows, func() Part { return sources.pausedFlows(call) }},
+		{OldStatusNotes, sources.oldStatusNotes},
 	}
 	parts := make([]Part, len(reads))
 	var group sync.WaitGroup
-	titles := []string{IngestBranches, Quarantined, GreenPullRequests, PausedFlows, OldStatusNotes}
-	for i, read := range reads {
+	for i, each := range reads {
 		group.Go(func() {
 			defer func() { // a part that fails so says, where a server's own recovery doesn't reach
 				if failed := recover(); failed != nil {
-					parts[i] = Part{Title: titles[i], Problem: fmt.Sprintf("failed reading it: %v", failed)}
+					fmt.Fprintf(os.Stderr, "kb-go: reading %s: %v\n%s", each.title, failed, debug.Stack())
+					parts[i] = Part{Title: each.title, Problem: fmt.Sprintf("failed reading it: %v", failed)}
 				}
 			}()
-			parts[i] = read()
+			parts[i] = each.read()
 			slices.SortStableFunc(parts[i].Items, func(a, b Item) int { return a.Since.Compare(b.Since) })
 		})
 	}

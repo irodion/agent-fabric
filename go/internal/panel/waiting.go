@@ -43,7 +43,9 @@ func showWaiting(store Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sources := waiting.Sources{Env: store.Env, Now: store.Now, GH: store.GH, ShipFlow: store.ShipFlow}
 		sources.Workspaces, sources.Unlisted = workspace.Every(store.Env)
-		view := Waited{Now: sources.Clock(), Parts: waiting.List(r.Context(), sources)}
+		now := sources.Clock()
+		sources.Now = func() time.Time { return now } // the list's time, so its cut-offs and the page's ages agree
+		view := Waited{Now: now, Parts: waiting.List(r.Context(), sources)}
 		if sources.Unlisted != nil {
 			view.Problem = sources.Unlisted.Error() + "; kb doctor says why"
 		}

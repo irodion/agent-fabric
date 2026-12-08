@@ -1111,8 +1111,8 @@ changes on disk, polled every half second.
   script and style. It sets no `frame-ancestors`, as VS Code's Simple Browser shows a page in a frame.
 - **Waiting on you (built 2026-12-08).** What waits on me was spread over two wikis, the quarantines, GitHub and
   ship-flow's ledgers, so one read-only list gathers it, with each item's age and the one command or link that clears
-  it (Rodion's picks, 2026-12-08). kb-go's `internal/waiting` reads it; the panel's `/waiting` page shows it over every
-  workspace, and `kb catchup` ends with it over the current folder's (§4.9). Its parts:
+  it (Rodion's picks, 2026-12-08). kb-go's `internal/waiting` reads it; the panel's `/waiting` page shows it over
+  every workspace, and `kb catchup` ends with it over the current folder's (§4.9). Its parts:
   - an ingest branch not merged into its wiki's `main`, since its first commit not on `main`, as each run adds to
     its tip: `git -C <wiki> merge <branch>` (§4.7's step 9);
   - a quarantined digest (§4.5), since it was written, by its path alone, as its text is what gitleaks flagged:
@@ -1124,8 +1124,9 @@ changes on disk, polled every half second.
     reason: `claude --resume <session>` in the repo. A run whose branch went, merged or dropped, is over whatever its
     ledger says, as #67 and #68 ended on a pause after their merge, and so is one rebase-merged into its own base with
     its local branch left: each of the run's own commits, those since its base, there by its patch, as `git cherry`
-    finds, which needs the local base as it is now, pulled: a fetch moves only `origin/`'s. Only that: wider checks (merge commits,
-    fast-forwards, an ancestry test, the main line, `origin/HEAD`) each hid a run still waiting in some other case, as
+    finds, on the base as the run named it, up to date: fetched for `origin/main`, as most runs name it, pulled for a
+    local `main`. Only that: wider checks (merge commits, fast-forwards, an ancestry test, the main line,
+    `origin/HEAD`) each hid a run still waiting in some other case, as
     patches on the main line don't say the run merged (a backport's are there before it lands), so the list errs
     toward listing (Rodion's pick, 2026-12-08). A run whose base is a fixed commit, as task-cards-design's was when
     it was rebase-merged as #73, stays listed until its local branch is deleted, as does one with no commit of its own
@@ -1137,11 +1138,12 @@ changes on disk, polled every half second.
 
   A part that can't be read says why, and the others still come: `gh` where it isn't logged in, as in an agent's
   sandbox, or `ship-flow` where it isn't installed, or either, or git, giving no answer in 20 seconds; a workspace
-  that can't be read is named, and the others' items stay. The limit is each program's, not the list's: a repo on a
-  stalled disk costs 20 seconds for each git call there, a known limit until one shows up. The search asks for 100 pull requests, and says so where
-  it gets them all. Each command quotes what a shell would split, as a branch's name is an agent's to choose. kb-go finds both on PATH, else beside itself, as the panel's unit
-  has a short PATH. The page loads no script, so the panel's live reload, which follows `state.db`, never asks GitHub
-  again; it asks once each time it's opened. A pull request's title, a pause's reason and a note's first line are
+  that can't be read is named, and the others' items stay. The parts read at once, and the limit is each program's,
+  not the list's: a repo on a stalled disk costs 20 seconds for each git call there, a known limit until one shows
+  up. The search asks for 100 pull requests, and says so where it gets them all. Each command quotes what a shell
+  would split, as a branch's name is an agent's to choose. kb-go finds both on PATH, else beside itself, as the
+  panel's unit has a short PATH. The page loads no script, so the panel's live reload, which follows `state.db`,
+  never asks GitHub again; it asks once each time it's opened. A pull request's title, a pause's reason and a note's first line are
   someone else's text: the page escapes them, and catchup gives the whole section under the untrusted header. The
   clock is the process's: only tests fix it.
 - **Not built yet.** The notices §4.5 and §8 promise, "capture offline" while agentsview is down and one for a
