@@ -1124,7 +1124,7 @@ changes on disk, polled every half second.
     reason: `claude --resume <session>` in the repo. A run whose branch went, merged or dropped, is over whatever its
     ledger says, as #67 and #68 ended on a pause after their merge, and so is one rebase-merged into its own base with
     its local branch left: each of the run's own commits, those since its base, there by its patch, as `git cherry`
-    finds, which needs the base as it is now, fetched or pulled. Only that: wider checks (merge commits,
+    finds, which needs the local base as it is now, pulled: a fetch moves only `origin/`'s. Only that: wider checks (merge commits,
     fast-forwards, an ancestry test, the main line, `origin/HEAD`) each hid a run still waiting in some other case, as
     patches on the main line don't say the run merged (a backport's are there before it lands), so the list errs
     toward listing (Rodion's pick, 2026-12-08). A run whose base is a fixed commit, as task-cards-design's was when
