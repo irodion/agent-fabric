@@ -27,13 +27,13 @@ var waitingPage = template.Must(template.New("waiting").Funcs(template.FuncMap{
 <body><main id="waiting"><nav><a href="/">Sessions</a> <a href="/tasks">Tasks</a></nav>
 <h1>Waiting on you</h1><p class="sub">Read as this page opened; reload it to read again.</p>
 {{with .Problem}}<p class="problem">Can't list the workspaces: {{.}}</p>{{end}}
-{{- range .Parts}}<section><h2>{{.Title}} <span class="count">{{if .Problem}}?{{else}}{{len .Items}}{{end}}</span></h2>
-{{- if .Problem}}<p class="none">Not read: {{.Problem}}</p>{{else}}
+{{- range .Parts}}<section><h2>{{.Title}} <span class="count">{{if and .Problem (not .Items)}}?{{else}}{{len .Items}}{{end}}</span></h2>
+{{- with .Problem}}<p class="none">Not read: {{.}}</p>{{end}}
 {{- range .Items}}<div class="item"><span class="mark loop"></span><div><div><b>{{.What}}</b> <span class="sub">
 {{- if .Workspace}}{{.Workspace}}, {{end}}waiting {{age $.Now .Since}}</span></div>
 {{- with .Detail}}<div class="text">{{.}}</div>{{end}}
 {{- if web .Clear}}<a href="{{.Clear}}">{{.Clear}}</a>{{else}}<code>{{.Clear}}</code>{{end}}</div></div>
-{{- else}}<p class="none">None.</p>{{end}}{{end}}</section>
+{{- else}}{{if not .Problem}}<p class="none">None.</p>{{end}}{{end}}</section>
 {{- end}}
 </main></body></html>
 `))

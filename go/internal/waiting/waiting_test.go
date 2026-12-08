@@ -207,12 +207,13 @@ func flow(t *testing.T, repo, task, branch, session string) {
 		run(t, repo, "", "git", "init", "-q", "-b", "main")
 		commit(t, repo, "README", "2026-11-01T00:00:00Z")
 	}
+	start := strings.TrimSpace(run(t, repo, "", "git", "rev-parse", "main"))
 	if branch != "" { // with a commit of its own
 		run(t, repo, "", "git", "switch", "-qc", branch, "main")
 		commit(t, repo, task+".txt", "2026-11-02T00:00:00Z")
 		run(t, repo, "", "git", "switch", "-q", "main")
 	}
-	file(t, repo, ".flow/"+task+"/flow.json", `{"task": "`+task+`", "base": "main", "branch": "`+
+	file(t, repo, ".flow/"+task+"/flow.json", `{"task": "`+task+`", "base": "main", "base_sha": "`+start+`", "branch": "`+
 		strings.ReplaceAll(cmpOr(branch, task), `"`, `\"`)+`", "session": "`+session+`"}`, now)
 }
 
@@ -232,7 +233,25 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	flow(t, repo, "rebased", "rebased", "cccc") // rebase-merged: its commit is on main, its branch still here
 	run(t, repo, "2026-11-03T00:00:00Z", "git", "cherry-pick", "rebased")
 	flow(t, repo, "odd", "x;echo", "") // a branch name a shell would split, and no session to resume
+	// A stacked run, its base a fixed commit, rebase-merged: landed on main though not on its base.
+	start := strings.TrimSpace(run(t, repo, "", "git", "rev-list", "--max-parents=0", "HEAD"))
+	flow(t, repo, "stacked", "stacked", "dddd")
+	run(t, repo, "2026-11-04T00:00:00Z", "git", "cherry-pick", "stacked")
+	file(t, repo, ".flow/stacked/flow.json", `{"base": "`+start+`", "branch": "stacked", "session": "dddd"}`, now)
+	// One merged by a merge commit: every commit of it on main as it is.
+	flow(t, repo, "merged-commit", "merged-commit", "eeee")
+	run(t, repo, "2026-11-05T00:00:00Z", "git", "merge", "-q", "--no-ff", "--no-edit", "merged-commit")
+	// One just started, with no commit of its own yet: still waiting.
+	tip := strings.TrimSpace(run(t, repo, "", "git", "rev-parse", "HEAD"))
+	run(t, repo, "", "git", "branch", "fresh")
+	file(t, repo, ".flow/fresh/flow.json", `{"base": "main", "base_sha": "`+tip+`", "branch": "fresh", "session": "ffff"}`, now)
 	runs := `[
+	  {"repo": "app", "path": "` + repo + `", "task": "stacked", "last_at": "2026-12-01T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "done"}},
+	  {"repo": "app", "path": "` + repo + `", "task": "merged-commit", "last_at": "2026-12-01T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "done"}},
+	  {"repo": "app", "path": "` + repo + `", "task": "fresh", "last_at": "2026-12-04T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "asking first"}},
 	  {"repo": "app", "path": "` + repo + `", "task": "rebased", "last_at": "2026-12-01T00:00:00Z",
 	   "pr": null, "pauses": {"open": true, "last_reason": "done"}},
 	  {"repo": "app", "path": "` + repo + `", "task": "odd", "last_at": "2026-12-03T00:00:00Z",
@@ -257,6 +276,9 @@ EOF
 	}, {
 		Workspace: "default", What: "app: odd", Detail: "asking",
 		Since: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && git switch 'x;echo'",
+	}, {
+		Workspace: "default", What: "app: fresh", Detail: "asking first",
+		Since: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume ffff",
 	}}
 	if got.Problem != "" || !equal(got.Items, want) {
 		t.Fatalf("got %+v, want %+v", got, want)

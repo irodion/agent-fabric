@@ -1122,8 +1122,10 @@ changes on disk, polled every half second.
     approval counts there, and Cursor's had approved escape-velocity #202, which waited on me (2026-12-08);
   - a ship-flow run whose ledger ends on a pause while its branch is still in its repo, since the pause, with its
     reason: `claude --resume <session>` in the repo. A run whose branch went, merged or dropped, is over whatever its
-    ledger says, as #67 and #68 ended on a pause after their merge, and so is one whose every commit `git cherry`
-    finds on its base, as a rebase-merge leaves the local branch (task-cards-design, 2026-12-08). `ship-flow runs --json` lists them, from its own
+    ledger says, as #67 and #68 ended on a pause after their merge, and so is one merged with its local branch left:
+    its tip, moved past where the run started, in its base or the repo's main line (a merge commit, a fast-forward),
+    or every commit of it there by its patch, as `git cherry` finds after a rebase-merge (task-cards-design,
+    2026-12-08). The main line counts too, as a stacked run's base is a fixed commit. `ship-flow runs --json` lists them, from its own
     default folder, `~/code`, so a repo outside it isn't seen;
   - a status note open for over 14 days, once by its id, though a machine note has a copy in each workspace that
     shares them: `kb note --resolve <id>`, from the workspace's root, or the home for the default, as kb resolves a
@@ -1131,7 +1133,8 @@ changes on disk, polled every half second.
 
   A part that can't be read says why, and the others still come: `gh` where it isn't logged in, as in an agent's
   sandbox, or `ship-flow` where it isn't installed, or either, or git, giving no answer in 20 seconds; a workspace
-  that can't be read is named, and the others' items stay. The search asks for 100 pull requests, and says so where
+  that can't be read is named, and the others' items stay. The limit is each program's, not the list's: a repo on a
+  stalled disk costs 20 seconds for each git call there, a known limit until one shows up. The search asks for 100 pull requests, and says so where
   it gets them all. Each command quotes what a shell would split, as a branch's name is an agent's to choose. kb-go finds both on PATH, else beside itself, as the panel's unit
   has a short PATH. The page loads no script, so the panel's live reload, which follows `state.db`, never asks GitHub
   again; it asks once each time it's opened. A pull request's title, a pause's reason and a note's first line are
