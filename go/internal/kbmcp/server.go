@@ -223,7 +223,9 @@ func (ctx Context) waiting(call context.Context, found workspace) string {
 		Env: ctx.Env, Workspaces: []workspacepkg.Workspace{{Root: *found.Key}}, Now: ctx.Now,
 		GH: ctx.GH, ShipFlow: ctx.ShipFlow,
 	}
-	parts, now := waiting.List(call, sources), sources.Clock()
+	now := sources.Clock()
+	sources.Now = func() time.Time { return now } // the list's time, so its cut-offs and these ages agree
+	parts := waiting.List(call, sources)
 	var text strings.Builder
 	for _, part := range parts {
 		text.WriteString("### " + part.Title + "\n")

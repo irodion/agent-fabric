@@ -188,6 +188,22 @@ func TestAStatusNoteOpenForOverFourteenDaysWaitsWithTheResolveThatClearsItOnceAc
 	}
 }
 
+func TestAWorkspaceRootedAtTheHomeIsNamedTildeAndItsNotesClearedFromThere(t *testing.T) {
+	sources := home(t)
+	root := sources.Env["HOME"]
+	sources.Workspaces = []workspace.Workspace{{Root: root}}
+	note(t, filepath.Join(root, ".fabric/inbox"), "n000001", "status", "machine", "2026-11-01T08:00:00Z", "", "old")
+
+	got := part(t, waiting.List(context.Background(), sources), waiting.OldStatusNotes)
+	want := []waiting.Item{{
+		Workspace: "~", What: "n000001, machine", Detail: "old",
+		Since: time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC), Clear: "cd ~ && kb note --resolve n000001",
+	}}
+	if got.Problem != "" || !equal(got.Items, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
 // program is a stand-in program in a folder of its own: a shell script with this body.
 func program(t *testing.T, name, body string) string {
 	t.Helper()
