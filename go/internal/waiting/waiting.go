@@ -96,7 +96,7 @@ func (s Sources) ingestBranches(call context.Context) Part {
 		if err != nil {
 			return nil, err
 		}
-		shown, _ := paths.Tilde(dir, s.Env)
+		shown := s.shown(dir)
 		var items []Item
 		for branch := range strings.Lines(branches) {
 			branch = strings.TrimSuffix(branch, "\n")
@@ -154,9 +154,8 @@ func (s Sources) quarantined() Part {
 				return err
 			}
 			relative, _ := filepath.Rel(dir, path)
-			shown, _ := paths.Tilde(path, s.Env)
 			items = append(items, Item{
-				Workspace: name(space), What: relative, Since: info.ModTime().UTC(), Clear: "rm " + quote(shown),
+				Workspace: name(space), What: relative, Since: info.ModTime().UTC(), Clear: "rm " + quote(s.shown(path)),
 			})
 			return nil
 		})
@@ -259,7 +258,7 @@ func (s Sources) pausedFlows(call context.Context) Part {
 		if err != nil {
 			continue
 		}
-		shown, _ := paths.Tilde(each.Path, s.Env)
+		shown := s.shown(each.Path)
 		clear := "cd " + quote(shown) + " && git switch " + quote(started.Branch)
 		switch {
 		case started.Session != "":
@@ -275,17 +274,23 @@ func (s Sources) pausedFlows(call context.Context) Part {
 	return part
 }
 
-// landed says whether a run's branch was rebase-merged while its local branch stayed: `git cherry` lists its commits
-// against its base, or the repo's main line (origin/HEAD), as a stacked run's base is a fixed commit, and marks each
-// `-`, as its patch is there. Only that, so that the list never hides a run still waiting (Rodion's pick, 2026-12-08):
-// a run merged otherwise, by a merge commit or a fast-forward, stays listed until its branch goes, as does one where
-// git can't tell.
+// landed says whether a run's branch was rebase-merged while its local branch stayed: `git cherry` lists the run's own
+// commits, those since its base, and marks each `-`, as its patch is there. It looks on the base, and where the base is
+// a fixed commit, as a stacked run's is, on the repo's main line (origin/HEAD) too; a named base, a release line say,
+// only on itself, as a backport's commits are on main before it lands. Only that, so that the list never hides a run
+// still waiting (Rodion's pick, 2026-12-08): a run with no commit of its own or no base, or merged otherwise, by a merge
+// commit or a fast-forward, stays listed until its branch goes, as does one where git can't tell.
 func (s Sources) landed(call context.Context, repo string, started flowStart) bool {
-	for _, line := range []string{started.Base, "origin/HEAD"} {
-		if line == "" || strings.HasPrefix(line, "-") { // a base an agent wrote that git would read as an option
-			continue
-		}
-		out, err := s.git(call, repo, "cherry", line, "refs/heads/"+started.Branch)
+	base := started.Base
+	if base == "" || strings.HasPrefix(base, "-") { // a base an agent wrote that git would read as an option
+		return false
+	}
+	lines := []string{base}
+	if commitID.MatchString(base) {
+		lines = append(lines, "origin/HEAD")
+	}
+	for _, line := range lines {
+		out, err := s.git(call, repo, "cherry", line, "refs/heads/"+started.Branch, base)
 		if err != nil || strings.TrimSpace(out) == "" {
 			continue
 		}
@@ -299,6 +304,9 @@ func (s Sources) landed(call context.Context, repo string, started flowStart) bo
 	}
 	return false
 }
+
+// commitID is a base given as a commit's id rather than a branch's name.
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // flowStart is what a run's `.flow/<task>/flow.json` says of where it began, as `ship-flow start` wrote it.
 type flowStart struct {
@@ -405,13 +413,18 @@ func said(stderr string) string {
 	return first
 }
 
+// shown is a path as the list shows it, the home as `~`, as an agent reads it no more of the machine than that; as it
+// is where the home isn't known.
+func (s Sources) shown(path string) string {
+	if shown, err := paths.Tilde(path, s.Env); err == nil {
+		return shown
+	}
+	return path
+}
+
 // git runs git in a folder, as run does, naming the folder in its errors.
 func (s Sources) git(call context.Context, dir string, args ...string) (string, error) {
-	shown, err := paths.Tilde(dir, s.Env) // as the commands show it: a home's path, as an agent reads it, no more
-	if err != nil {
-		shown = dir
-	}
-	out, err := s.runAs(call, "git in "+shown, "git", append([]string{"-C", dir}, args...)...)
+	out, err := s.runAs(call, "git in "+s.shown(dir), "git", append([]string{"-C", dir}, args...)...)
 	return string(out), err
 }
 
