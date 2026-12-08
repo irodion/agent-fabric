@@ -2,6 +2,16 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasks, kb panel</title><link rel="stylesheet" href="/tasks.css"></head>
 <body{{if .Card}} class="with-card"{{end}}>
+<svg class="icons" aria-hidden="true">
+<symbol id="i-fix" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.1-.7-.7-2.1z"/></symbol>
+<symbol id="i-visibility" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-feature" viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6-4.5-4.2 6.1-.7z"/></symbol>
+<symbol id="i-spike" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3M7.5 15h9"/></symbol>
+<symbol id="i-deps" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+<symbol id="i-hygiene" viewBox="0 0 24 24"><path d="M20 4l-7.5 7.5M10 9l5 5-3 6H5l-1-5 6-6zM8 16l2 2"/></symbol>
+<symbol id="i-docs" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></symbol>
+<symbol id="i-other" viewBox="0 0 24 24"><path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.2"/></symbol>
+</svg>
 <nav id="side" aria-label="Workspaces and lanes"><h1>Tasks</h1>
 <section id="workspaces"><h2>Workspace</h2><ul class="group">
 {{- range .Spaces}}<li><a href="{{link .Key "" ""}}"{{if eq .Key $.Space.Key}} aria-current="page"{{end}}><span class="label">{{.Name}}</span> <span class="count">{{if .Problem}}?{{else}}{{len .Entries}}{{end}}</span></a></li>{{end -}}
@@ -14,7 +24,11 @@
 <section id="list" aria-labelledby="lane"><header class="bar"><h2 id="lane">{{laneLabel .Lane}}</h2></header>
 {{- with .Space.Problem}}<p class="problem">Can't list this workspace's cards: {{.}}</p>{{end}}
 <ul class="cells">
-{{- range .Cards}}<li><a href="{{link $.Space.Key $.Lane .ID}}"{{if and $.Card (eq .ID $.Card.ID)}} aria-current="page"{{end}}>{{with .Card}}<b>{{.Title}}</b> <span>{{.Project}}{{with .Assignee}}, {{.}}{{end}}</span>{{else}}<b class="id">{{.ID}}</b> <span>{{.Problem}}</span>{{end}}</a></li>
+{{- range .Groups}}<li class="project"><b>{{.Name}}</b> <span>{{len .Rows}}</span></li>
+{{- range .Rows}}<li><a{{if not .Card}} class="bad"{{end}} href="{{link $.Space.Key $.Lane .ID}}"{{if and $.Card (eq .ID $.Card.ID)}} aria-current="page"{{end}}>
+{{- if .Card}}<svg class="tile l-{{.Look}}" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-{{.Look}}"/></svg><span class="what"><b>{{.Title}}</b>
+{{- if or .Label .Rest}} <span class="meta">{{if .Label}}<span class="label l-{{.Look}}">{{.Label}}</span>{{if .Rest}}, {{end}}{{end}}{{.Rest}}</span>{{end}}</span>
+{{- else}}<b class="id">{{.ID}}</b> <span class="meta">{{.Problem}}</span>{{end}}</a></li>{{end}}
 {{- else}}{{if not .Space.Problem}}<li class="none">No cards in {{laneLabel .Lane}}.</li>{{end}}{{end -}}
 </ul></section>
 {{with .Card}}<main id="card" aria-label="Card">

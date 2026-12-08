@@ -1809,6 +1809,16 @@ Reproduced with --count 50.
   that it opens in VS Code's Simple Browser and Cursor's browser tab: a page that frames it could have a tap move a
   card or add a comment, a risk taken for them (§7). The sessions page gains a link to the board and, on each loop, a link to each card made from it, read in
   the loop's own workspace; nothing else on it changes. `[panel] listen` takes a list for a tablet (§4.8).
+- **Built** (2026-12-07): a lane's list is grouped by project, to tell the projects apart at a glance: a heading per
+  project with its count, the projects in the order of their last parts and each one's cards by `created`, and the
+  cards kb can't read last under a heading of their own. A heading shows the project's last part, or all of it where
+  two of the workspace's projects would read the same, case aside; it keeps its place either way. A key counts only
+  after a label, as a title may start `UTF-8: `; after a label the shape alone decides, so `[fix] UTF-8: x` shows
+  `UTF-8` as its key. A card's row shows its label as a tile, as iPadOS Settings draws an icon, then its title, and
+  under it the label, the key and the assignee. Labels are still a title's prefix, not a field: the list splits
+  `[label] KEY: title` for show only, and the card, its page, `kb task` and the MCP tools keep the title whole. The
+  label is the agent's text, so its tile and colour come from the list's own seven (`fix`, `visibility`, `feature`,
+  `spike`, `deps`, `hygiene`, `docs`), any other label gets a plain one, and the word shows escaped.
 - **Built** (2026-12-05): `list_tasks(project?, status?, all_projects?)` and `get_task(id)` in `kb mcp`, read-only.
   Each answers what its twin prints, `kb task list` or `kb task show`, through the same code in kb-go, so the
   filters, the default, a card kb can't read or refuses, and the header and markers are the CLI's. Neither makes

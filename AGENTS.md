@@ -173,11 +173,11 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   `config.panel_settings` checks the same way for `kb doctor`; `server.go` serves each address only to the host
   names those give it, and a dismiss only from the panel's own page; `events.go` tells the page to read itself again
   when `state.db` changes. The digester writes the `drafts` it shows. `board.go` is the `/tasks` board (§4.12), with
-  its template in `tasks.html`, over every workspace that `internal/workspace.Every` names, and `files.go` serves an
-  attachment; a loop's mark reads its own workspace's cards. `tests/test_panel.py` runs the binary over HTTP on a
-  `state.db` the real tracker and digester write, and `tests/test_board.py` on cards `kb task add` writes in two
-  workspaces. `fabricd_unit.py` writes both units, fabricd's and `fabric-panel.service`, from a
-  `Service` each.
+  its template in `tasks.html`, over every workspace that `internal/workspace.Every` names; `list.go` groups a lane's
+  cards by project and splits a title's label and key for show; and `files.go` serves an attachment; a loop's mark
+  reads its own workspace's cards. `tests/test_panel.py` runs the binary over HTTP on a `state.db` the real tracker
+  and digester write, and `tests/test_board.py` on cards `kb task add` writes in two workspaces. `fabricd_unit.py`
+  writes both units, fabricd's and `fabric-panel.service`, from a `Service` each.
 - **Task cards.** `internal/tasks` is the one writer of a workspace's `tasks/` (§4.12), which `kb task` and the
   panel's board use: `card.go` is the `fabric.task/1` format, `store.go` lists, adds, moves (the board's with the
   version of the card it showed), comments (with the checks both callers share) and attaches under a card's lock, and
