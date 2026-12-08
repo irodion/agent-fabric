@@ -37,12 +37,12 @@ const (
 // Sources are where the list is read from: the workspaces it covers, and the clock, which tests fix.
 type Sources struct {
 	Env        paths.Env
-	Workspaces []workspace.Workspace
-	Unlisted   error            // why the workspaces couldn't be listed: the parts read by workspace then say so
-	Now        func() time.Time // nil: time.Now
-	ShipFlow   string           // the program, "" where it isn't installed
-	GH         string           // GitHub's CLI, likewise
-	Wait       time.Duration    // how long a program may take; 0: 20 s
+	Workspaces []workspace.Workspace // each root resolved, as Every and `kb paths` give it
+	Unlisted   error                 // why the workspaces couldn't be listed: the parts read by workspace then say so
+	Now        func() time.Time      // nil: time.Now
+	ShipFlow   string                // the program, "" where it isn't installed
+	GH         string                // GitHub's CLI, likewise
+	Wait       time.Duration         // how long a program may take; 0: 20 s
 
 	roots []string // kb's `[[workspace]]` roots, read once a list
 }
@@ -68,6 +68,8 @@ type Item struct {
 // others still come.
 func List(call context.Context, sources Sources) []Part {
 	sources.roots, _ = workspace.Roots(sources.Env)
+	now := sources.Clock() // one time for the whole list, read once, as the parts read at once
+	sources.Now = func() time.Time { return now }
 	reads := []func() Part{
 		func() Part { return sources.ingestBranches(call) }, sources.quarantined,
 		func() Part { return sources.greenPullRequests(call) }, func() Part { return sources.pausedFlows(call) },
@@ -75,8 +77,14 @@ func List(call context.Context, sources Sources) []Part {
 	}
 	parts := make([]Part, len(reads))
 	var group sync.WaitGroup
+	titles := []string{IngestBranches, Quarantined, GreenPullRequests, PausedFlows, OldStatusNotes}
 	for i, read := range reads {
 		group.Go(func() {
+			defer func() { // a part that fails so says, where a server's own recovery doesn't reach
+				if failed := recover(); failed != nil {
+					parts[i] = Part{Title: titles[i], Problem: fmt.Sprintf("failed reading it: %v", failed)}
+				}
+			}()
 			parts[i] = read()
 			slices.SortStableFunc(parts[i].Items, func(a, b Item) int { return a.Since.Compare(b.Since) })
 		})
@@ -425,7 +433,7 @@ func said(stderr string) string {
 // that an agent reads no more of the machine than that.
 func (s Sources) shown(path string) string {
 	if shown, err := paths.Tilde(path, s.Env); err == nil {
-		return shown
+		return strings.TrimSuffix(shown, "/.") // the home itself: ~
 	}
 	return paths.Join(path) // as Tilde would have it, but for the home
 }
