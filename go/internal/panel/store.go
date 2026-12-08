@@ -92,6 +92,10 @@ type View struct {
 type Store struct {
 	Path string
 	Env  paths.Env
+	// What the /waiting page asks (docs/design.md §4.8): GitHub's CLI and ship-flow, "" where one isn't installed,
+	// and the clock, which tests fix (nil: time.Now).
+	GH, ShipFlow string
+	Now          func() time.Time
 }
 
 // View reads the page's view, with `selected` the session it shows, else the latest live one. With no `state.db`

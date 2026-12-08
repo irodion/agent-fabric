@@ -50,7 +50,7 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{"ago": ago,
 </div></section>
 <div class="body">
 <nav id="sessions" aria-label="Sessions">
-<a id="to-tasks" href="/tasks">Tasks</a>
+<a id="to-tasks" href="/tasks">Tasks</a> <a id="to-waiting" href="/waiting">Waiting on you</a>
 <section id="live"><h2>Live</h2>{{range .Live}}{{template "session" (pair $ .)}}{{else}}<p class="none">No live session.</p>{{end}}</section>
 <section id="finished"><h2>Finished today</h2>{{range .Finished}}{{template "session" (pair $ .)}}{{else}}<p class="none">None.</p>{{end}}</section>
 </nav>

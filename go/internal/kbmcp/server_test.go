@@ -65,7 +65,7 @@ func page(t *testing.T, kb, path, text string) {
 
 // marked replaces the run's random markers, which a page can't guess, with fixed ones.
 func marked(text string) string {
-	return regexp.MustCompile(`(kb-page|kb-search|kb-sessions|kb-tasks?)-[0-9a-f]{16}`).ReplaceAllString(text, "$1-M")
+	return regexp.MustCompile(`(kb-page|kb-search|kb-sessions|kb-tasks?|kb-waiting)-[0-9a-f]{16}`).ReplaceAllString(text, "$1-M")
 }
 
 // call runs one tool through a client connected to kb's server.

@@ -3,8 +3,11 @@
 package workspace
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -33,6 +36,44 @@ func (w Workspace) Tasks(env paths.Env) (string, error) {
 		return paths.TasksDir(env)
 	}
 	return paths.Join(w.Root, ".fabric", "tasks"), nil
+}
+
+// Wiki is the workspace's wiki repo (docs/design.md §4.6), as Python's Workspace.wiki names it: the default's in the
+// home, a root's in kb's data, out of the root's `.fabric/`.
+func (w Workspace) Wiki(env paths.Env) (string, error) {
+	if w.Root == "" {
+		home, ok := env["HOME"]
+		if !ok {
+			return "", paths.ErrNoHome
+		}
+		return paths.Join(home, "wiki"), nil
+	}
+	data, err := w.data(env)
+	return paths.Join(data, "wiki"), err
+}
+
+// Quarantine is where the workspace keeps the digests gitleaks stopped (docs/design.md §4.5).
+func (w Workspace) Quarantine(env paths.Env) (string, error) {
+	data, err := paths.Data(env)
+	if w.Root != "" {
+		data, err = w.data(env)
+	}
+	return paths.Join(data, "quarantine"), err
+}
+
+// data is a root's own folder in kb's data, as Python's workspace_data names it: the root's name, and a hash of its
+// whole path to tell two of one name apart.
+func (w Workspace) data(env paths.Env) (string, error) {
+	data, err := paths.Data(env)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(w.Root))
+	base := filepath.Base(w.Root)
+	if base == "/" {
+		base = "root"
+	}
+	return paths.Join(data, "workspaces", base+"-"+hex.EncodeToString(sum[:])[:12]), nil
 }
 
 // Every is the default workspace and each `[[workspace]]` root, resolved, once, as Python's every_workspace gives

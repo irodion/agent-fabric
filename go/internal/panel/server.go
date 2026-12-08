@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/irodion/agent-fabric/go/internal/paths"
+	"github.com/irodion/agent-fabric/go/internal/waiting"
 )
 
 // Exit codes: 2 for a command line or a config kb-go doesn't take, which a restart won't fix; 1 for anything else,
@@ -60,7 +61,7 @@ func Main(args []string, env paths.Env, stderr io.Writer) int {
 		listeners = append(listeners, listener)
 	}
 	ending := make(chan struct{})
-	store := Store{Path: db, Env: env}
+	store := Store{Path: db, Env: env, GH: waiting.Find("gh"), ShipFlow: waiting.Find("ship-flow")}
 	servers := make([]*http.Server, 0, len(listeners))
 	for _, listener := range listeners {
 		// Each address answers to its own names: a request can't name one address's host at another's.
@@ -136,6 +137,7 @@ func Handler(store Store, hosts map[string]bool, ending <-chan struct{}) http.Ha
 		http.Redirect(w, r, "/?s="+url.QueryEscape(r.PostFormValue("s")), http.StatusSeeOther)
 	})
 	boardRoutes(mux, store)
+	mux.HandleFunc("GET /waiting", showWaiting(store))
 	for _, name := range []string{"panel.css", "panel.js", "tasks.css"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, assets, "assets/"+name)

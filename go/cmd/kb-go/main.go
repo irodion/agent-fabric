@@ -15,6 +15,7 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
 	"github.com/irodion/agent-fabric/go/internal/panel"
 	"github.com/irodion/agent-fabric/go/internal/paths"
+	"github.com/irodion/agent-fabric/go/internal/waiting"
 )
 
 func main() {
@@ -45,7 +46,10 @@ func main() {
 			kb = onPath
 		}
 	}
-	ctx := kbmcp.Context{KB: kb, Cwd: cwd, Env: environment(), Stdin: os.Stdin}
+	ctx := kbmcp.Context{
+		KB: kb, Cwd: cwd, Env: environment(), Stdin: os.Stdin,
+		GH: waiting.Find("gh"), ShipFlow: waiting.Find("ship-flow"),
+	}
 	os.Exit(cli.Run(os.Args[1:], ctx, os.Stdout, os.Stderr))
 }
 
