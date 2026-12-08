@@ -91,11 +91,17 @@ func TestAnUnmergedIngestBranchWaitsSinceItsFirstCommitWithTheMergeThatClearsIt(
 	run(t, dir, "", "git", "switch", "-q", "main")
 	run(t, dir, "2026-11-21T00:00:00Z", "git", "merge", "-q", "--no-edit", "ingest/2026-11-20") // merged: cleared
 	run(t, dir, "", "git", "branch", "other")
+	run(t, dir, "", "git", "switch", "-qc", "ingest/a;b", "main") // a name a shell would split
+	commit(t, dir, "d.md", "2026-11-30T05:00:00Z")
+	run(t, dir, "", "git", "switch", "-q", "main")
 
 	got := part(t, waiting.List(context.Background(), sources), waiting.IngestBranches)
 	want := []waiting.Item{{
 		Workspace: "default", What: "ingest/2026-11-29", Since: time.Date(2026, 11, 29, 5, 0, 0, 0, time.UTC),
 		Clear: "git -C ~/wiki merge ingest/2026-11-29",
+	}, {
+		Workspace: "default", What: "ingest/a;b", Since: time.Date(2026, 11, 30, 5, 0, 0, 0, time.UTC),
+		Clear: "git -C ~/wiki merge 'ingest/a;b'",
 	}}
 	if got.Problem != "" || !equal(got.Items, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -169,11 +175,12 @@ func TestAStatusNoteOpenForOverFourteenDaysWaitsWithTheResolveThatClearsItOnceAc
 	got := part(t, waiting.List(context.Background(), sources), waiting.OldStatusNotes)
 	want := []waiting.Item{
 		{Workspace: "default", What: "n000006, machine", Detail: "the backup disk is full",
-			Since: time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC), Clear: "kb note --resolve n000006"},
+			// from the home, in no root's workspace, as kb resolves a note in the workspace of the folder it runs in
+			Since: time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC), Clear: "cd ~ && kb note --resolve n000006"},
 		{Workspace: root, What: "n000007, github.com/me/lib", Detail: "the root's own",
 			Since: time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC), Clear: "cd " + root + " && kb note --resolve n000007"},
 		{Workspace: "default", What: "n000001, github.com/me/app", Detail: "the deploy waits on a key",
-			Since: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC), Clear: "kb note --resolve n000001"},
+			Since: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC), Clear: "cd ~ && kb note --resolve n000001"},
 	}
 	if got.Problem != "" || !equal(got.Items, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -200,11 +207,13 @@ func flow(t *testing.T, repo, task, branch, session string) {
 		run(t, repo, "", "git", "init", "-q", "-b", "main")
 		commit(t, repo, "README", "2026-11-01T00:00:00Z")
 	}
-	if branch != "" {
-		run(t, repo, "", "git", "branch", branch)
+	if branch != "" { // with a commit of its own
+		run(t, repo, "", "git", "switch", "-qc", branch, "main")
+		commit(t, repo, task+".txt", "2026-11-02T00:00:00Z")
+		run(t, repo, "", "git", "switch", "-q", "main")
 	}
-	file(t, repo, ".flow/"+task+"/flow.json", `{"task": "`+task+`", "branch": "`+cmpOr(branch, task)+
-		`", "session": "`+session+`"}`, now)
+	file(t, repo, ".flow/"+task+"/flow.json", `{"task": "`+task+`", "base": "main", "branch": "`+
+		strings.ReplaceAll(cmpOr(branch, task), `"`, `\"`)+`", "session": "`+session+`"}`, now)
 }
 
 func cmpOr(a, b string) string {
@@ -220,7 +229,14 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	flow(t, repo, "parked", "parked", "5b30-92c5")
 	flow(t, repo, "merged", "", "aaaa") // its branch gone: the PR was merged
 	flow(t, repo, "going", "going", "bbbb")
+	flow(t, repo, "rebased", "rebased", "cccc") // rebase-merged: its commit is on main, its branch still here
+	run(t, repo, "2026-11-03T00:00:00Z", "git", "cherry-pick", "rebased")
+	flow(t, repo, "odd", "x;echo", "") // a branch name a shell would split, and no session to resume
 	runs := `[
+	  {"repo": "app", "path": "` + repo + `", "task": "rebased", "last_at": "2026-12-01T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "done"}},
+	  {"repo": "app", "path": "` + repo + `", "task": "odd", "last_at": "2026-12-03T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "asking"}},
 	  {"repo": "app", "path": "` + repo + `", "task": "parked", "last_at": "2026-12-02T07:04:43Z",
 	   "pr": null, "pauses": {"open": true, "last_reason": "escalated: review found 3 blocking"}},
 	  {"repo": "app", "path": "` + repo + `", "task": "merged", "last_at": "2026-11-28T21:19:40Z",
@@ -238,6 +254,9 @@ EOF
 	want := []waiting.Item{{
 		Workspace: "default", What: "app: parked", Detail: "escalated: review found 3 blocking",
 		Since: time.Date(2026, 12, 2, 7, 4, 43, 0, time.UTC), Clear: "cd ~/code/app && claude --resume 5b30-92c5",
+	}, {
+		Workspace: "default", What: "app: odd", Detail: "asking",
+		Since: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && git switch 'x;echo'",
 	}}
 	if got.Problem != "" || !equal(got.Items, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -269,7 +288,7 @@ func TestAGreenPullRequestTheUserHasntReviewedWaitsSinceItOpenedWithItsLink(t *t
 	// Only this query answers: open, checks green, not a draft, in the user's repos, and no review of the user's,
 	// as a bot's approval isn't one.
 	sources.GH = program(t, "gh", `[ "$*" = "search prs --owner @me --state open --checks success --draft=false `+
-		`--json url,title,createdAt,repository,number -- -reviewed-by:@me" ] || { echo "asked: $*" >&2; exit 9; }
+		`--limit 100 --json url,title,createdAt,repository,number -- -reviewed-by:@me" ] || { echo "asked: $*" >&2; exit 9; }
 cat <<'EOF'
 [{"url": "https://github.com/me/web/pull/202", "title": "Deploy <b>now</b>", "createdAt": "2026-11-13T08:48:05Z",
   "number": 202, "repository": {"name": "web", "nameWithOwner": "me/web"}},
@@ -312,6 +331,48 @@ func TestAPartThatCantBeReadSaysWhyAndAWorkspaceWithNothingYetHasNothingWaiting(
 		if each.Problem != problems[each.Title] || len(each.Items) != 0 {
 			t.Errorf("%s: %+v", each.Title, each)
 		}
+	}
+}
+
+func TestAProgramThatDoesntAnswerInTimeIsAPartNotReadAndTheListStillComes(t *testing.T) {
+	sources := home(t)
+	sources.Wait = 300 * time.Millisecond
+	sources.GH = program(t, "gh", "exec sleep 30\n")
+
+	started := time.Now()
+	got := part(t, waiting.List(context.Background(), sources), waiting.GreenPullRequests)
+
+	if took := time.Since(started); took > 10*time.Second {
+		t.Fatalf("took %v", took)
+	}
+	if got.Problem != "gh: no answer in 300ms" || len(got.Items) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestAWorkspaceThatCantBeReadIsNamedAndTheOthersItemsStay(t *testing.T) {
+	sources := home(t)
+	dir := wiki(t, sources)
+	run(t, dir, "", "git", "switch", "-qc", "ingest/2026-11-29")
+	commit(t, dir, "a.md", "2026-11-29T05:00:00Z")
+	root := t.TempDir()
+	sources.Workspaces = append(sources.Workspaces, workspace.Workspace{Root: root})
+	broken, err := sources.Workspaces[1].Wiki(sources.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(broken, 0o755); err != nil { // a wiki folder git can't read: not a repo
+		t.Fatal(err)
+	}
+	run(t, broken, "", "git", "init", "-q", "-b", "master") // no main to merge into
+
+	got := part(t, waiting.List(context.Background(), sources), waiting.IngestBranches)
+
+	if len(got.Items) != 1 || got.Items[0].What != "ingest/2026-11-29" {
+		t.Fatalf("got %+v", got)
+	}
+	if !strings.HasPrefix(got.Problem, root+": ") {
+		t.Fatalf("problem %q", got.Problem)
 	}
 }
 

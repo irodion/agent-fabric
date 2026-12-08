@@ -46,7 +46,7 @@ def test_the_panel_links_to_its_waiting_page_which_lists_what_waits(lab: Lab, kb
     assert done.status_code == 200, done.text
     page = texts(done.text)["waiting"]
     assert "n0a0b0c, github.com/me/proj default, waiting" in page
-    assert "the staging key waits on a renewal kb note --resolve n0a0b0c" in page
+    assert "the staging key waits on a renewal cd ~ && kb note --resolve n0a0b0c" in page
     assert "me/web#202 waiting" in page
     assert "Deploy now https://github.com/me/web/pull/202" in page
     assert "Paused flows 0 None." in page
@@ -60,6 +60,6 @@ def test_kb_catchup_ends_with_what_waits_in_its_workspace(lab: Lab, kb_go: Path)
     assert done.returncode == 0, done.stderr
     section = done.stdout.partition("## Waiting on you\n")[2]
     assert "\n### Status notes open over 14 days\n- n0a0b0c, github.com/me/proj, waiting " in section
-    assert ": kb note --resolve n0a0b0c\n  the staging key waits on a renewal\n" in section
+    assert ": cd ~ && kb note --resolve n0a0b0c\n  the staging key waits on a renewal\n" in section
     assert ": https://github.com/me/web/pull/202\n  Deploy now\n" in section
     assert "\n### Paused flows\nnone\n" in section

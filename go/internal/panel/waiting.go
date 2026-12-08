@@ -53,6 +53,13 @@ func showWaiting(store Store) http.HandlerFunc {
 		view.Parts = waiting.List(r.Context(), waiting.Sources{
 			Env: store.Env, Workspaces: spaces, Now: store.Now, GH: store.GH, ShipFlow: store.ShipFlow,
 		})
+		if err != nil { // the parts read workspace by workspace read none: not "none waiting"
+			for i, part := range view.Parts {
+				if part.Title != waiting.GreenPullRequests {
+					view.Parts[i] = waiting.Part{Title: part.Title, Problem: "the workspaces can't be listed"}
+				}
+			}
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		render(w, waitingPage, view)
 	}

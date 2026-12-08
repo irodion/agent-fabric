@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type Sources struct {
 	Now        func() time.Time // nil: time.Now
 	ShipFlow   string           // the program, "" where it isn't installed
 	GH         string           // GitHub's CLI, likewise
+	Wait       time.Duration    // how long a program may take; 0: 20 s
 }
 
 // Part is one kind of waiting item, oldest first, or why it couldn't be read.
@@ -81,49 +83,65 @@ func name(space workspace.Workspace) string {
 // ingestBranches are each wiki's `ingest/` branches not merged into main (§4.7), waiting since their first commit
 // not on main: a branch's tip moves with each run that adds to it.
 func (s Sources) ingestBranches(call context.Context) Part {
-	part := Part{Title: IngestBranches}
-	for _, space := range s.Workspaces {
+	return s.each(IngestBranches, func(space workspace.Workspace) ([]Item, error) {
 		dir, err := space.Wiki(s.Env)
 		if err != nil {
-			return Part{Title: part.Title, Problem: err.Error()}
+			return nil, err
 		}
 		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-			continue // no wiki yet: nothing ingested to review
+			return nil, nil // no wiki yet: nothing ingested to review
 		}
-		branches, err := git(call, dir, "for-each-ref", "--no-merged=main", "--format=%(refname:short)",
+		branches, err := s.git(call, dir, "for-each-ref", "--no-merged=main", "--format=%(refname:short)",
 			"refs/heads/ingest/")
 		if err != nil {
-			return Part{Title: part.Title, Problem: err.Error()}
+			return nil, err
 		}
 		shown, _ := paths.Tilde(dir, s.Env)
+		var items []Item
 		for branch := range strings.Lines(branches) {
 			branch = strings.TrimSuffix(branch, "\n")
-			first, err := git(call, dir, "log", "--reverse", "--format=%cI", "main.."+branch, "--")
+			first, err := s.git(call, dir, "log", "--reverse", "--format=%cI", "main.."+branch, "--")
 			if err != nil {
-				return Part{Title: part.Title, Problem: err.Error()}
+				return items, err
 			}
 			since, err := time.Parse(time.RFC3339, strings.TrimSpace(strings.SplitN(first, "\n", 2)[0]))
 			if err != nil {
-				return Part{Title: part.Title, Problem: fmt.Sprintf("%s: %v", branch, err)}
+				return items, fmt.Errorf("%s: %w", branch, err)
 			}
-			part.Items = append(part.Items, Item{
+			items = append(items, Item{
 				Workspace: name(space), What: branch, Since: since.UTC(),
-				Clear: "git -C " + shown + " merge " + branch,
+				Clear: "git -C " + quote(shown) + " merge " + quote(branch),
 			})
 		}
+		return items, nil
+	})
+}
+
+// each is a part read workspace by workspace: one that can't be read is named in the part's problem, and the others'
+// items stay.
+func (s Sources) each(title string, read func(workspace.Workspace) ([]Item, error)) Part {
+	part := Part{Title: title}
+	var problems []string
+	for _, space := range s.Workspaces {
+		items, err := read(space)
+		part.Items = append(part.Items, items...)
+		if err != nil {
+			problems = append(problems, name(space)+": "+err.Error())
+		}
 	}
+	part.Problem = strings.Join(problems, "; ")
 	return part
 }
 
 // quarantined are each workspace's digests gitleaks stopped (§4.5), since they were written, by their path alone: their
 // text is what gitleaks flagged. Nothing in kb lets one out, so what clears it is removing it once read.
 func (s Sources) quarantined() Part {
-	part := Part{Title: Quarantined}
-	for _, space := range s.Workspaces {
+	return s.each(Quarantined, func(space workspace.Workspace) ([]Item, error) {
 		dir, err := space.Quarantine(s.Env)
 		if err != nil {
-			return Part{Title: part.Title, Problem: err.Error()}
+			return nil, err
 		}
+		var items []Item
 		err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -137,16 +155,16 @@ func (s Sources) quarantined() Part {
 			}
 			relative, _ := filepath.Rel(dir, path)
 			shown, _ := paths.Tilde(path, s.Env)
-			part.Items = append(part.Items, Item{
+			items = append(items, Item{
 				Workspace: name(space), What: relative, Since: info.ModTime().UTC(), Clear: "rm " + quote(shown),
 			})
 			return nil
 		})
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return Part{Title: part.Title, Problem: err.Error()}
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil // no quarantine yet
 		}
-	}
-	return part
+		return items, err
+	})
 }
 
 // staleAfter is how long a status note stays open before it waits on the user: a status that old has likely changed.
@@ -167,9 +185,15 @@ func (s Sources) oldStatusNotes() Part {
 				continue
 			}
 			seen[open.ID] = true
+			// kb resolves a note in the workspace of the folder it runs in: a root's, or for the default the home's,
+			// unless a root holds the home, which leaves no folder to name
 			clear := "kb note --resolve " + open.ID
-			if space.Root != "" { // kb resolves a note in the workspace of the folder it runs in
+			if space.Root != "" {
 				clear = "cd " + quote(space.Root) + " && " + clear
+			} else if home, ok := s.Env["HOME"]; ok {
+				if covered, _ := s.covers(home); covered.Root == "" {
+					clear = "cd ~ && " + clear
+				}
 			}
 			first, _, _ := strings.Cut(open.Text, "\n")
 			part.Items = append(part.Items, Item{
@@ -202,7 +226,7 @@ func (s Sources) pausedFlows(call context.Context) Part {
 	if s.ShipFlow == "" {
 		return Part{Title: part.Title, Problem: "ship-flow isn't installed"}
 	}
-	out, err := output(exec.CommandContext(call, s.ShipFlow, "runs", "--json"))
+	out, err := s.run(call, s.ShipFlow, "runs", "--json")
 	if err != nil {
 		return Part{Title: part.Title, Problem: err.Error()}
 	}
@@ -219,6 +243,7 @@ func (s Sources) pausedFlows(call context.Context) Part {
 			continue
 		}
 		var started struct {
+			Base    string `json:"base"`
 			Branch  string `json:"branch"`
 			Session string `json:"session"`
 		}
@@ -226,7 +251,10 @@ func (s Sources) pausedFlows(call context.Context) Part {
 		if err != nil || json.Unmarshal(raw, &started) != nil || started.Branch == "" {
 			continue // an older run that named no branch, or one gone since
 		}
-		if _, err := git(call, each.Path, "rev-parse", "--verify", "-q", "refs/heads/"+started.Branch); err != nil {
+		if _, err := s.git(call, each.Path, "rev-parse", "--verify", "-q", "refs/heads/"+started.Branch); err != nil {
+			continue
+		}
+		if s.landed(call, each.Path, started.Base, started.Branch) {
 			continue
 		}
 		since, err := time.Parse(time.RFC3339, each.LastAt)
@@ -234,7 +262,7 @@ func (s Sources) pausedFlows(call context.Context) Part {
 			continue
 		}
 		shown, _ := paths.Tilde(each.Path, s.Env)
-		clear := "cd " + quote(shown) + " && git switch " + started.Branch
+		clear := "cd " + quote(shown) + " && git switch " + quote(started.Branch)
 		switch {
 		case started.Session != "":
 			clear = "cd " + quote(shown) + " && claude --resume " + quote(started.Session)
@@ -249,6 +277,25 @@ func (s Sources) pausedFlows(call context.Context) Part {
 	return part
 }
 
+// landed says whether every commit of a branch is on its base already, as after a rebase-merge, which leaves the
+// local branch in place: `git cherry` marks each such commit `-`. A branch with no commit of its own hasn't landed, and
+// where git can't tell, the run stays listed.
+func (s Sources) landed(call context.Context, repo, base, branch string) bool {
+	if base == "" {
+		return false
+	}
+	out, err := s.git(call, repo, "cherry", base, "refs/heads/"+branch)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return false
+	}
+	for line := range strings.Lines(out) {
+		if !strings.HasPrefix(line, "-") {
+			return false
+		}
+	}
+	return true
+}
+
 // greenPullRequests are the open pull requests in the user's repos whose checks passed and that the user hasn't
 // reviewed, as GitHub's search finds them: a bot's approval, such as Cursor's, is no review of theirs, so
 // `review:none` would leave out the ones a bot approved. They wait since they were opened.
@@ -257,9 +304,9 @@ func (s Sources) greenPullRequests(call context.Context) Part {
 	if s.GH == "" {
 		return Part{Title: part.Title, Problem: "gh isn't installed"}
 	}
-	out, err := output(exec.CommandContext(call, s.GH, "search", "prs", "--owner", "@me", "--state", "open",
-		"--checks", "success", "--draft=false", "--json", "url,title,createdAt,repository,number", "--",
-		"-reviewed-by:@me"))
+	out, err := s.run(call, s.GH, "search", "prs", "--owner", "@me", "--state", "open", "--checks", "success",
+		"--draft=false", "--limit", strconv.Itoa(prLimit), "--json", "url,title,createdAt,repository,number", "--",
+		"-reviewed-by:@me")
 	if err != nil {
 		return Part{Title: part.Title, Problem: err.Error()}
 	}
@@ -281,8 +328,14 @@ func (s Sources) greenPullRequests(call context.Context) Part {
 			Detail: pr.Title, Since: pr.CreatedAt.UTC(), Clear: pr.URL,
 		})
 	}
+	if len(found) >= prLimit {
+		part.Problem = fmt.Sprintf("only the first %d GitHub found are shown", prLimit)
+	}
 	return part
 }
+
+// prLimit is how many pull requests the search asks for; gh's own default is 30.
+const prLimit = 100
 
 // covers is the workspace a repo is in, as kb names a folder's (§4.11), and whether the list covers it.
 func (s Sources) covers(folder string) (workspace.Workspace, bool) {
@@ -299,17 +352,33 @@ func (s Sources) covers(folder string) (workspace.Workspace, bool) {
 	return in, false
 }
 
-// output runs a program and gives what it printed, or an error with what it said.
-func output(command *exec.Cmd) ([]byte, error) {
+// run runs a program and gives what it printed, or an error with the first line it said, or that it gave no answer
+// in time: GitHub slow or out of reach mustn't hold up the page or catchup.
+func (s Sources) run(call context.Context, program string, args ...string) ([]byte, error) {
+	wait := cmp.Or(s.Wait, 20*time.Second)
+	bounded, cancel := context.WithTimeout(call, wait)
+	defer cancel()
+	command := exec.CommandContext(bounded, program, args...)
+	command.WaitDelay = time.Second // a child left holding its output can't hold up the answer
 	out, err := command.Output()
+	label := filepath.Base(program)
+	if errors.Is(bounded.Err(), context.DeadlineExceeded) {
+		return nil, fmt.Errorf("%s: no answer in %v", label, wait)
+	}
 	if exit, ok := err.(*exec.ExitError); ok {
-		return nil, fmt.Errorf("%s: %s", filepath.Base(command.Path), cmp.Or(strings.TrimSpace(string(exit.Stderr)),
-			exit.Error()))
+		said, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+		return nil, fmt.Errorf("%s: %s", label, cmp.Or(said, exit.Error()))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Base(command.Path), err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	return out, nil
+}
+
+// git runs git in a folder, as run does.
+func (s Sources) git(call context.Context, dir string, args ...string) (string, error) {
+	out, err := s.run(call, "git", append([]string{"-C", dir}, args...)...)
+	return string(out), err
 }
 
 // Find is a program the list asks, on PATH, else beside kb-go, where a service's short PATH still finds one installed
@@ -359,16 +428,3 @@ func quote(path string) string {
 }
 
 var safe = regexp.MustCompile(`^[A-Za-z0-9_./~@%+=:,-]+$`)
-
-// git runs git in a folder and gives its output, or an error with what git said.
-func git(call context.Context, dir string, args ...string) (string, error) {
-	command := exec.CommandContext(call, "git", append([]string{"-C", dir}, args...)...)
-	out, err := command.Output()
-	if err != nil {
-		if exit, ok := err.(*exec.ExitError); ok {
-			return "", fmt.Errorf("git in %s: %s", dir, strings.TrimSpace(string(exit.Stderr)))
-		}
-		return "", fmt.Errorf("git in %s: %w", dir, err)
-	}
-	return string(out), nil
-}

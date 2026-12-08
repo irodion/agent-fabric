@@ -16,6 +16,33 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/paths"
 )
 
+func TestTheWaitingPageWithAConfigItCantReadSaysEachWorkspacePartWasntRead(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, ".config/agent-fabric/config.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("[[workspace]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := panel.Store{Path: filepath.Join(home, "state.db"), Env: paths.Env{"HOME": home}}
+	server := httptest.NewServer(panel.Handler(store, map[string]bool{"panel.test": true}, make(chan struct{})))
+	defer server.Close()
+	request, _ := http.NewRequest("GET", server.URL+"/waiting", nil)
+	request.Host = "panel.test"
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, _ := io.ReadAll(response.Body)
+	page := string(raw)
+
+	if strings.Contains(page, "None.") || strings.Count(page, "Not read: the workspaces can&#39;t be listed") != 4 {
+		t.Fatalf("%s", page)
+	}
+}
+
 func TestTheWaitingPageListsEachPartWithItsAgeAndWhatClearsItEscaped(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	home := t.TempDir()
