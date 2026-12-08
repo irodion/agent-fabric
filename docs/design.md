@@ -1122,11 +1122,12 @@ changes on disk, polled every half second.
     approval counts there, and Cursor's had approved escape-velocity #202, which waited on me (2026-12-08);
   - a ship-flow run whose ledger ends on a pause while its branch is still in its repo, since the pause, with its
     reason: `claude --resume <session>` in the repo. A run whose branch went, merged or dropped, is over whatever its
-    ledger says, as #67 and #68 ended on a pause after their merge, and so is one rebase-merged into its own base with
-    its local branch left, each of its commits there by its patch, as `git cherry` finds (task-cards-design,
-    2026-12-08). Only that: three review rounds of wider checks (merge commits, fast-forwards, a stacked run's fixed
-    base, the main line) each hid a run still waiting in some other case, so the list errs toward listing (Rodion's
-    pick, 2026-12-08). A run merged any other way stays listed until its local branch is deleted. `ship-flow runs --json` lists them, from its own
+    ledger says, as #67 and #68 ended on a pause after their merge, and so is one rebase-merged with its local branch
+    left: each of its commits there by its patch, as `git cherry` finds, on its base or the repo's main line
+    (`origin/HEAD`), as most runs' base is a fixed commit (task-cards-design's, rebase-merged as #73, 2026-12-08).
+    Only that: three review rounds of wider checks (merge commits, fast-forwards, an ancestry test) each hid a run still
+    waiting in some other case, so the list errs toward listing (Rodion's pick, 2026-12-08). A run merged any other way
+    stays listed until its local branch is deleted. `ship-flow runs --json` lists them, from its own
     default folder, `~/code`, so a repo outside it isn't seen;
   - a status note open for over 14 days, once by its id, though a machine note has a copy in each workspace that
     shares them: `kb note --resolve <id>`, from the workspace's root, or the home for the default, as kb resolves a

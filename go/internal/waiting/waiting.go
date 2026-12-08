@@ -275,24 +275,29 @@ func (s Sources) pausedFlows(call context.Context) Part {
 	return part
 }
 
-// landed says whether a run's branch was rebase-merged into its own base while its local branch stayed: `git cherry`
-// lists its commits, and marks each `-`, as its patch is there. Only that, so that the list never hides a run still
-// waiting (Rodion's pick, 2026-12-08): a run merged otherwise, by a merge commit or a fast-forward, or onto another
-// line than its base, stays listed until its branch goes, as does one where git can't tell.
+// landed says whether a run's branch was rebase-merged while its local branch stayed: `git cherry` lists its commits
+// against its base, or the repo's main line (origin/HEAD), as a stacked run's base is a fixed commit, and marks each
+// `-`, as its patch is there. Only that, so that the list never hides a run still waiting (Rodion's pick, 2026-12-08):
+// a run merged otherwise, by a merge commit or a fast-forward, stays listed until its branch goes, as does one where
+// git can't tell.
 func (s Sources) landed(call context.Context, repo string, started flowStart) bool {
-	if started.Base == "" {
-		return false
-	}
-	out, err := s.git(call, repo, "cherry", started.Base, "refs/heads/"+started.Branch)
-	if err != nil || strings.TrimSpace(out) == "" {
-		return false
-	}
-	for line := range strings.Lines(out) {
-		if !strings.HasPrefix(line, "-") {
-			return false
+	for _, line := range []string{started.Base, "origin/HEAD"} {
+		if line == "" || strings.HasPrefix(line, "-") { // a base an agent wrote that git would read as an option
+			continue
+		}
+		out, err := s.git(call, repo, "cherry", line, "refs/heads/"+started.Branch)
+		if err != nil || strings.TrimSpace(out) == "" {
+			continue
+		}
+		patched := true
+		for each := range strings.Lines(out) {
+			patched = patched && strings.HasPrefix(each, "-")
+		}
+		if patched {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // flowStart is what a run's `.flow/<task>/flow.json` says of where it began, as `ship-flow start` wrote it.
@@ -402,7 +407,10 @@ func said(stderr string) string {
 
 // git runs git in a folder, as run does, naming the folder in its errors.
 func (s Sources) git(call context.Context, dir string, args ...string) (string, error) {
-	shown, _ := paths.Tilde(dir, s.Env) // as the commands show it: a home's path, as an agent reads it, no more
+	shown, err := paths.Tilde(dir, s.Env) // as the commands show it: a home's path, as an agent reads it, no more
+	if err != nil {
+		shown = dir
+	}
 	out, err := s.runAs(call, "git in "+shown, "git", append([]string{"-C", dir}, args...)...)
 	return string(out), err
 }
