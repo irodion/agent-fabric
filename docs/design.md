@@ -1109,6 +1109,30 @@ changes on disk, polled every half second.
   there yet fails the start for the unit to try again, as one alone does.
 - **Untrusted text.** Everything on the page is escaped, and a Content-Security-Policy lets it run only its own
   script and style. It sets no `frame-ancestors`, as VS Code's Simple Browser shows a page in a frame.
+- **Waiting on you (built 2026-12-08).** What waits on me was spread over two wikis, the quarantines, GitHub and
+  ship-flow's ledgers, so one read-only list gathers it, with each item's age and the one command or link that clears
+  it (Rodion's picks, 2026-12-08). kb-go's `internal/waiting` reads it; the panel's `/waiting` page shows it over every
+  workspace, and `kb catchup` ends with it over the current folder's (§4.9). Its parts:
+  - an ingest branch not merged into its wiki's `main`, since its first commit not on `main`, as each run adds to
+    its tip: `git -C <wiki> merge <branch>` (§4.7's step 9);
+  - a quarantined digest (§4.5), since it was written, by its path alone, as its text is what gitleaks flagged:
+    nothing in kb lets one out, so it's `rm <path>` once I've read it, which keeps that digest out of the wiki;
+  - an open pull request in my repos whose checks passed and that I haven't reviewed, since it opened, by its link:
+    `gh search prs --owner @me --checks success --draft=false -- -reviewed-by:@me`. Not `review:none`: a bot's
+    approval counts there, and Cursor's had approved escape-velocity #202, which waited on me (2026-12-08);
+  - a ship-flow run whose ledger ends on a pause while its branch is still in its repo, since the pause, with its
+    reason: `claude --resume <session>` in the repo. A run whose branch went, merged or dropped, is over whatever its
+    ledger says, as #67 and #68 ended on a pause after their merge. `ship-flow runs --json` lists them, from its own
+    default folder, `~/code`, so a repo outside it isn't seen;
+  - a status note open for over 14 days, once by its id, though a machine note has a copy in each workspace that
+    shares them: `kb note --resolve <id>`, from the workspace's root where it isn't the default.
+
+  A part that can't be read says why, and the others still come: `gh` where it isn't logged in, as in an agent's
+  sandbox, or `ship-flow` where it isn't installed. kb-go finds both on PATH, else beside itself, as the panel's unit
+  has a short PATH. The page loads no script, so the panel's live reload, which follows `state.db`, never asks GitHub
+  again; it asks once each time it's opened. A pull request's title, a pause's reason and a note's first line are
+  someone else's text: the page escapes them, and catchup gives the whole section under the untrusted header. The
+  clock is the process's: only tests fix it.
 - **Not built yet.** The notices §4.5 and §8 promise, "capture offline" while agentsview is down and one for a
   digest gitleaks quarantined, and the SLM's bullets (phase 2): the panel shows rules only.
 
@@ -1120,7 +1144,7 @@ matter (`sessions`, `files`, `commands`, `tests`, `loops`, `notes`).
 
 | CLI | MCP tool (`kb mcp`, stdio, read-only) | Returns |
 |---|---|---|
-| `kb catchup [--project .]` | `catchup(project)` | open loops + open notes, `status` ones among them + last 3 sessions' rows + project page excerpt |
+| `kb catchup [--project .]` | `catchup(project)` | open loops + open notes, `status` ones among them + last 3 sessions' rows + project page excerpt + what waits on me in the workspace (§4.8) |
 | `kb search <q> [--project] [--since] [--kind]` | `search(query, project?, since?, kind?)` | ranked snippets with paths |
 | `kb sessions [--file F] [--failing-tests] [--since]` | `list_sessions(...)` | structured session rows |
 | `kb show <path\|session[#ordinal]>` | `get_page(path)` | full digest or wiki page; with `#ordinal`, that message's full output from agentsview |
@@ -1191,7 +1215,10 @@ cutting by lines kept finding pages they cut wrong); each part says when it has 
 the index can't be read, as in a sandbox with none yet. Digests carry no summary, so a session is its row, and its
 digest is a `get_page` away. `open_loops`, `kb loops` and `kb loop close` are built (2026-11-30): kb-go runs `kb
 loops`, as `list_notes` runs `kb inbox`, so `state.db` has one reader, its writer, until fabricd's port (§6), and
-catchup gives its answer as the project's open loops, or why it couldn't. `kb loops` lists the project's open loops in
+catchup gives its answer as the project's open loops, or why it couldn't. Catchup ends with what waits on me
+(2026-12-08, §4.8), in the current folder's workspace, which `kb paths` names, so that a note's text stays in its
+workspace (§7): its ingest branches, quarantined digests, paused flows of repos in it and old status notes, with
+every green pull request I haven't reviewed, as those belong to no workspace. `kb loops` lists the project's open loops in
 the current folder's workspace, each with its evidence (`--all`: closed and dismissed ones too; `--flags`: the latest
 flags of the rules that open none). `kb loop close` dismisses one. `list_tasks` and `get_task` are built
 (2026-12-05): each answers what its twin, `kb task list` or `kb task show`, prints, through the same code (§4.12). Not
@@ -1937,6 +1964,10 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   itself. So, like a note's, a card's text reaches the model of the agent that reads it, and that
   model's vendor, with no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. Every
   file under `tasks/` is the agent's, and kb and the panel read, show and serve them only under §4.12's rules.
+- The waiting list (§4.8) asks GitHub, through `gh` and its login, for my open pull requests, each time the panel's
+  `/waiting` page opens or catchup runs; it sends only that query. Their titles, ship-flow's pause reasons and old
+  status notes' first lines reach an agent through catchup, under the untrusted header, the notes of its own
+  workspace only, while pull requests and their titles come from every repo I own.
 - Agent notes (§4.10) can carry a prompt injection from whatever the agent read. They are labelled untrusted, never
   injected into prompts (the start hook gives only their count and the project id), and reach the wiki only through
   reviewed ingest. A note filed with `--machine` is listed in every project's sessions, so text written in one

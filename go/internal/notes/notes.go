@@ -30,12 +30,15 @@ var (
 		`(2[0-3]|[01]\d|\d):([0-5]\d|\d):(6[01]|[0-5]\d|\d)Z$`)
 )
 
-// Note is what kb-go reads of a note so far: what the hooks count by.
+// Note is what kb-go reads of a note so far: what the hooks count by, and when it was written and what it says, which
+// the waiting list shows of an old status note.
 type Note struct {
 	ID, Kind string
 	Project  *string // nil: outside git, where Cwd names the note's folder
 	Cwd      string
 	Resolves string // "": resolves none
+	Time     time.Time
+	Text     string // the note's own words: untrusted
 }
 
 // Scope is the project a note belongs to: its project id, or outside git the folder it was written in.
@@ -118,26 +121,28 @@ func Parse(text string) (Note, error) {
 		}
 	}
 	when, ok := values["time"].(string)
-	if !ok || !validStamp(when) {
+	if note.Time, ok = parseStamp(when); !ok {
 		return Note{}, errNote
 	}
+	note.Text = strings.TrimSuffix(split[2], "\n")
 	return note, nil
 }
 
-func validStamp(when string) bool {
+// parseStamp is a note's time, UTC, and whether it is one.
+func parseStamp(when string) (time.Time, bool) {
 	found := stamp.FindStringSubmatch(when)
 	if found == nil {
-		return false
+		return time.Time{}, false
 	}
 	var n [6]int
 	for i := range n {
 		n[i], _ = strconv.Atoi(strings.TrimSpace(found[i+1]))
 	}
 	if n[0] < 1 || n[5] > 59 { // datetime's range: no year 0, no leap second
-		return false
+		return time.Time{}, false
 	}
 	t := time.Date(n[0], time.Month(n[1]), n[2], n[3], n[4], n[5], 0, time.UTC)
-	return t.Day() == n[2] // no 31 November
+	return t, t.Day() == n[2] // no 31 November
 }
 
 // Open reads the inbox's notes still to act on: not a resolution, and not resolved by a later note. A file it can't

@@ -34,6 +34,12 @@ func dataHome(env Env) (string, error) {
 	return Join(home, ".local", "share"), nil
 }
 
+// Data is kb's own folder in the user's data, where its state, digests and workspaces' wikis are.
+func Data(env Env) (string, error) {
+	data, err := dataHome(env)
+	return Join(data, "agent-fabric"), err
+}
+
 // InboxDir is the default workspace's inbox.
 func InboxDir(env Env) (string, error) {
 	data, err := dataHome(env)

@@ -20,6 +20,7 @@ To set it up, follow [Install](#install), on your own or with an agent guiding y
 | Session digests: Claude Code and Codex through agentsview, Copilot CLI and Cursor CLI through their own readers, run by the `fabricd` daemon (§4.1–4.5) | Built, 2026-11-27 |
 | The observer's rules and open loops: `kb loops`, `kb loop close` (§4.8) | Built, 2026-11-30 |
 | The live panel, `kb panel`, with rules, carried-over loops and turn-end drafts (§4.8) | Built, 2026-12-01 |
+| What waits on you, in one list: the panel's `/waiting` page and the end of `kb catchup` (§4.8) | Built, 2026-12-08 |
 | `kb mcp`, with its twins `kb show`, `kb search`, `kb sessions`, `kb catchup`, `kb reindex` (§4.9) | Built, 2026-11-27 |
 | Task cards: `kb task`, a markdown file per card with a status line for its lane, and a board in the panel (§4.12) | `kb task`, `kb doctor`'s setup, `kb task add --from-loop` and `kb note --task` built, 2026-12-04; the board and the MCP tools `list_tasks` and `get_task`, 2026-12-05 |
 | The panel's model bullets, `--backend local`, `kb prune`, `kb retro` | Planned, phase 2 (§9) |

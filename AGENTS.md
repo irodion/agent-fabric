@@ -175,7 +175,11 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   when `state.db` changes. The digester writes the `drafts` it shows. `board.go` is the `/tasks` board (§4.12), with
   its template in `tasks.html`, over every workspace that `internal/workspace.Every` names; `list.go` groups a lane's
   cards by project and splits a title's label and key for show; and `files.go` serves an attachment; a loop's mark
-  reads its own workspace's cards. `tests/test_panel.py` runs the binary over HTTP on a `state.db` the real tracker
+  reads its own workspace's cards. `waiting.go` is the `/waiting` page over `internal/waiting`, the one reader of
+  what waits on the user (ingest branches, quarantined digests, green pull requests through `gh`, paused flows
+  through `ship-flow runs --json`, old status notes), which `kb catchup` ends with too, over its own workspace; its
+  tests give stand-in `gh` and `ship-flow` programs, and `tests/test_digester.py`'s home puts failing ones on PATH so
+  no test asks GitHub. `tests/test_panel.py` runs the binary over HTTP on a `state.db` the real tracker
   and digester write, and `tests/test_board.py` on cards `kb task add` writes in two workspaces. `fabricd_unit.py`
   writes both units, fabricd's and `fabric-panel.service`, from a `Service` each.
 - **Task cards.** `internal/tasks` is the one writer of a workspace's `tasks/` (§4.12), which `kb task` and the

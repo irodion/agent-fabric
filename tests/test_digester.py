@@ -43,6 +43,9 @@ def an_env(tmp_path: Path) -> dict[str, str]:
     home = tmp_path / "home"
     home.mkdir()
     a_stub(tmp_path / "stubs", "gitleaks", GITLEAKS)
+    # kb-go's waiting list asks these (docs/design.md §4.8): never the real ones, which would ask GitHub
+    for program in ("gh", "ship-flow"):
+        a_stub(tmp_path / "stubs", program, f"#!/bin/sh\necho 'no {program} in tests' >&2\nexit 4\n")
     return {
         "HOME": str(home),
         "PATH": f"{tmp_path / 'stubs'}:{os.environ['PATH']}",

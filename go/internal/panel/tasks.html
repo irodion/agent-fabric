@@ -19,7 +19,7 @@
 <section id="lanes"><h2>Lanes</h2><ul class="group">
 {{- range .Lanes}}<li><a class="{{.Name}}" href="{{link $.Space.Key .Name ""}}"{{if eq .Name $.Lane}} aria-current="page"{{end}}><span class="label">{{laneLabel .Name}}</span> <span class="count">{{.Count}}</span></a></li>{{end -}}
 </ul></section>
-<section id="elsewhere"><h2>Panel</h2><ul class="group"><li><a href="/">Sessions</a></li></ul></section>
+<section id="elsewhere"><h2>Panel</h2><ul class="group"><li><a href="/">Sessions</a></li><li><a href="/waiting">Waiting on you</a></li></ul></section>
 </nav>
 <section id="list" aria-labelledby="lane"><header class="bar"><h2 id="lane">{{laneLabel .Lane}}</h2></header>
 {{- with .Space.Problem}}<p class="problem">Can't list this workspace's cards: {{.}}</p>{{end}}

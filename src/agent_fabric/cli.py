@@ -153,6 +153,7 @@ def _paths(args: argparse.Namespace, workspace: Workspace, ctx: Context) -> Resu
         "pages": [str(folder) for folder in workspace.pages(ctx.env)],
         "index": str(workspace.index(ctx.env)),
         "tasks": str(workspace.tasks(ctx.env)),
+        "workspace": workspace.key,  # which one, for kb-go's waiting list (docs/design.md §4.8)
     }
     if args.project is not None:
         # Where kb writes the project's pages, so kb-go never turns a project id into a path itself.
