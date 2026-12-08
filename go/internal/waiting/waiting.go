@@ -173,36 +173,38 @@ const staleAfter = 14 * 24 * time.Hour
 // oldStatusNotes are the open status notes written over staleAfter ago, each once, though a machine note has a copy
 // in each workspace that shares them, since resolving it in one resolves every copy still open (§4.10).
 func (s Sources) oldStatusNotes() Part {
-	part := Part{Title: OldStatusNotes}
 	seen := map[string]bool{}
-	for _, space := range s.Workspaces {
+	// kb resolves a note in the workspace of the folder it runs in: a root's, or for the default the home's, unless a
+	// root holds the home, which leaves no folder to name
+	defaultFrom := ""
+	if home, ok := s.Env["HOME"]; ok {
+		if covered, _ := s.covers(home); covered.Root == "" {
+			defaultFrom = "cd ~ && "
+		}
+	}
+	return s.each(OldStatusNotes, func(space workspace.Workspace) ([]Item, error) {
 		inbox, err := space.Inbox(s.Env)
 		if err != nil {
-			return Part{Title: part.Title, Problem: err.Error()}
+			return nil, err
 		}
+		var items []Item
 		for _, open := range notes.Open(inbox) {
 			if open.Kind != "status" || s.now().Sub(open.Time) <= staleAfter || seen[open.ID] {
 				continue
 			}
 			seen[open.ID] = true
-			// kb resolves a note in the workspace of the folder it runs in: a root's, or for the default the home's,
-			// unless a root holds the home, which leaves no folder to name
-			clear := "kb note --resolve " + open.ID
+			from := defaultFrom
 			if space.Root != "" {
-				clear = "cd " + quote(space.Root) + " && " + clear
-			} else if home, ok := s.Env["HOME"]; ok {
-				if covered, _ := s.covers(home); covered.Root == "" {
-					clear = "cd ~ && " + clear
-				}
+				from = "cd " + quote(space.Root) + " && "
 			}
 			first, _, _ := strings.Cut(open.Text, "\n")
-			part.Items = append(part.Items, Item{
+			items = append(items, Item{
 				Workspace: name(space), What: open.ID + ", " + open.Scope(), Detail: first, Since: open.Time,
-				Clear: clear,
+				Clear: from + "kb note --resolve " + open.ID,
 			})
 		}
-	}
-	return part
+		return items, nil
+	})
 }
 
 // run is what the waiting list reads of one of `ship-flow runs --json`'s runs.
@@ -242,11 +244,7 @@ func (s Sources) pausedFlows(call context.Context) Part {
 		if !ok {
 			continue
 		}
-		var started struct {
-			Base    string `json:"base"`
-			Branch  string `json:"branch"`
-			Session string `json:"session"`
-		}
+		var started flowStart
 		raw, err := os.ReadFile(filepath.Join(each.Path, ".flow", each.Task, "flow.json"))
 		if err != nil || json.Unmarshal(raw, &started) != nil || started.Branch == "" {
 			continue // an older run that named no branch, or one gone since
@@ -254,7 +252,7 @@ func (s Sources) pausedFlows(call context.Context) Part {
 		if _, err := s.git(call, each.Path, "rev-parse", "--verify", "-q", "refs/heads/"+started.Branch); err != nil {
 			continue
 		}
-		if s.landed(call, each.Path, started.Base, started.Branch) {
+		if s.landed(call, each.Path, started) {
 			continue
 		}
 		since, err := time.Parse(time.RFC3339, each.LastAt)
@@ -277,23 +275,52 @@ func (s Sources) pausedFlows(call context.Context) Part {
 	return part
 }
 
-// landed says whether every commit of a branch is on its base already, as after a rebase-merge, which leaves the
-// local branch in place: `git cherry` marks each such commit `-`. A branch with no commit of its own hasn't landed, and
-// where git can't tell, the run stays listed.
-func (s Sources) landed(call context.Context, repo, base, branch string) bool {
-	if base == "" {
+// landed says whether a run's branch is merged, though its local branch is still here: on its base, or on the repo's
+// main line, as a stacked run's base is a fixed commit. Merged by a merge commit or a fast-forward, its tip is in that
+// line, and moved past where the run started; rebase-merged, `git cherry` marks each of its commits `-`, as their
+// patches are there. A branch with no commit of its own hasn't landed, and where git can't tell, the run stays listed.
+func (s Sources) landed(call context.Context, repo string, started flowStart) bool {
+	branch := "refs/heads/" + started.Branch
+	tip, err := s.git(call, repo, "rev-parse", "--verify", "-q", branch+"^{commit}")
+	if err != nil {
 		return false
 	}
-	out, err := s.git(call, repo, "cherry", base, "refs/heads/"+branch)
-	if err != nil || strings.TrimSpace(out) == "" {
-		return false
-	}
-	for line := range strings.Lines(out) {
-		if !strings.HasPrefix(line, "-") {
-			return false
+	tip = strings.TrimSpace(tip)
+	seen := map[string]bool{}
+	for _, line := range []string{started.Base, "origin/HEAD", "main", "master"} {
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		if _, err := s.git(call, repo, "rev-parse", "--verify", "-q", line+"^{commit}"); err != nil {
+			continue
+		}
+		if started.BaseSHA != "" && tip != started.BaseSHA {
+			if _, err := s.git(call, repo, "merge-base", "--is-ancestor", branch, line); err == nil {
+				return true
+			}
+		}
+		out, err := s.git(call, repo, "cherry", line, branch)
+		if err != nil || strings.TrimSpace(out) == "" {
+			continue
+		}
+		patched := true
+		for each := range strings.Lines(out) {
+			patched = patched && strings.HasPrefix(each, "-")
+		}
+		if patched {
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+// flowStart is what a run's `.flow/<task>/flow.json` says of where it began, as `ship-flow start` wrote it.
+type flowStart struct {
+	Base    string `json:"base"`
+	BaseSHA string `json:"base_sha"`
+	Branch  string `json:"branch"`
+	Session string `json:"session"`
 }
 
 // greenPullRequests are the open pull requests in the user's repos whose checks passed and that the user hasn't
@@ -352,22 +379,25 @@ func (s Sources) covers(folder string) (workspace.Workspace, bool) {
 	return in, false
 }
 
-// run runs a program and gives what it printed, or an error with the first line it said, or that it gave no answer
-// in time: GitHub slow or out of reach mustn't hold up the page or catchup.
+// run runs a program and gives what it printed, or an error with the line it said that names the error, or that it
+// gave no answer in time: GitHub slow or out of reach mustn't hold up the page or catchup.
 func (s Sources) run(call context.Context, program string, args ...string) ([]byte, error) {
+	return s.runAs(call, filepath.Base(program), program, args...)
+}
+
+// runAs is run, its errors under a label of the caller's.
+func (s Sources) runAs(call context.Context, label, program string, args ...string) ([]byte, error) {
 	wait := cmp.Or(s.Wait, 20*time.Second)
 	bounded, cancel := context.WithTimeout(call, wait)
 	defer cancel()
 	command := exec.CommandContext(bounded, program, args...)
 	command.WaitDelay = time.Second // a child left holding its output can't hold up the answer
 	out, err := command.Output()
-	label := filepath.Base(program)
-	if errors.Is(bounded.Err(), context.DeadlineExceeded) {
+	if err != nil && call.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
 		return nil, fmt.Errorf("%s: no answer in %v", label, wait)
 	}
 	if exit, ok := err.(*exec.ExitError); ok {
-		said, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
-		return nil, fmt.Errorf("%s: %s", label, cmp.Or(said, exit.Error()))
+		return nil, fmt.Errorf("%s: %s", label, cmp.Or(said(string(exit.Stderr)), exit.Error()))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", label, err)
@@ -375,9 +405,25 @@ func (s Sources) run(call context.Context, program string, args ...string) ([]by
 	return out, nil
 }
 
-// git runs git in a folder, as run does.
+// said is the line of a program's error output that names the error: git's `fatal:` or `error:` line, else the first,
+// as a notice of a new release may come before it.
+func said(stderr string) string {
+	var first string
+	for line := range strings.Lines(stderr) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "fatal:") || strings.HasPrefix(line, "error:") {
+			return line
+		}
+		if first == "" {
+			first = line
+		}
+	}
+	return first
+}
+
+// git runs git in a folder, as run does, naming the folder in its errors.
 func (s Sources) git(call context.Context, dir string, args ...string) (string, error) {
-	out, err := s.run(call, "git", append([]string{"-C", dir}, args...)...)
+	out, err := s.runAs(call, "git in "+dir, "git", append([]string{"-C", dir}, args...)...)
 	return string(out), err
 }
 

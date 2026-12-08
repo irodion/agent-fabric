@@ -3,6 +3,7 @@
 package panel_test
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,38 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/panel"
 	"github.com/irodion/agent-fabric/go/internal/paths"
 )
+
+func TestTheWaitingPageShowsAPartsItemsBesideWhatOfItWasntRead(t *testing.T) {
+	home := t.TempDir()
+	var prs []string
+	for i := range 100 { // as many as the search asks for, so there may be more
+		prs = append(prs, fmt.Sprintf(`{"url": "https://github.com/me/web/pull/%d", "title": "PR %d", `+
+			`"createdAt": "2026-11-13T08:48:05Z", "number": %d, "repository": {"nameWithOwner": "me/web"}}`, i, i, i))
+	}
+	gh := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\ncat <<'EOF'\n["+strings.Join(prs, ",")+"]\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := panel.Store{Path: filepath.Join(home, "state.db"), Env: paths.Env{"HOME": home}, GH: gh}
+	server := httptest.NewServer(panel.Handler(store, map[string]bool{"panel.test": true}, make(chan struct{})))
+	defer server.Close()
+	request, _ := http.NewRequest("GET", server.URL+"/waiting", nil)
+	request.Host = "panel.test"
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, _ := io.ReadAll(response.Body)
+	page := string(raw)
+
+	for _, want := range []string{"only the first 100 GitHub found are shown", "<b>me/web#0</b>", "<b>me/web#99</b>",
+		`<span class="count">100</span>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("no %q in\n%s", want, page)
+		}
+	}
+}
 
 func TestTheWaitingPageWithAConfigItCantReadSaysEachWorkspacePartWasntRead(t *testing.T) {
 	home := t.TempDir()
