@@ -207,13 +207,12 @@ func flow(t *testing.T, repo, task, branch, session string) {
 		run(t, repo, "", "git", "init", "-q", "-b", "main")
 		commit(t, repo, "README", "2026-11-01T00:00:00Z")
 	}
-	start := strings.TrimSpace(run(t, repo, "", "git", "rev-parse", "main"))
 	if branch != "" { // with a commit of its own
 		run(t, repo, "", "git", "switch", "-qc", branch, "main")
 		commit(t, repo, task+".txt", "2026-11-02T00:00:00Z")
 		run(t, repo, "", "git", "switch", "-q", "main")
 	}
-	file(t, repo, ".flow/"+task+"/flow.json", `{"task": "`+task+`", "base": "main", "base_sha": "`+start+`", "branch": "`+
+	file(t, repo, ".flow/"+task+"/flow.json", `{"task": "`+task+`", "base": "main", "branch": "`+
 		strings.ReplaceAll(cmpOr(branch, task), `"`, `\"`)+`", "session": "`+session+`"}`, now)
 }
 
@@ -233,19 +232,21 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	flow(t, repo, "rebased", "rebased", "cccc") // rebase-merged: its commit is on main, its branch still here
 	run(t, repo, "2026-11-03T00:00:00Z", "git", "cherry-pick", "rebased")
 	flow(t, repo, "odd", "x;echo", "") // a branch name a shell would split, and no session to resume
-	// Merged in ways the list doesn't tell from waiting, so they stay listed until their branch goes (Rodion's pick):
-	// a stacked run, its base a fixed commit, rebase-merged onto main, not its base.
+	// A stacked run, its base a fixed commit, rebase-merged onto the repo's main line rather than its base: landed.
 	start := strings.TrimSpace(run(t, repo, "", "git", "rev-list", "--max-parents=0", "HEAD"))
 	flow(t, repo, "stacked", "stacked", "dddd")
 	run(t, repo, "2026-11-04T00:00:00Z", "git", "cherry-pick", "stacked")
 	file(t, repo, ".flow/stacked/flow.json", `{"base": "`+start+`", "branch": "stacked", "session": "dddd"}`, now)
-	// And one merged by a merge commit.
+	// Merged by a merge commit, which the list doesn't tell from waiting, so it stays listed until its branch goes
+	// (Rodion's pick).
 	flow(t, repo, "merged-commit", "merged-commit", "eeee")
 	run(t, repo, "2026-11-05T00:00:00Z", "git", "merge", "-q", "--no-ff", "--no-edit", "merged-commit")
 	// One just started, with no commit of its own yet: still waiting.
-	tip := strings.TrimSpace(run(t, repo, "", "git", "rev-parse", "HEAD"))
 	run(t, repo, "", "git", "branch", "fresh")
-	file(t, repo, ".flow/fresh/flow.json", `{"base": "main", "base_sha": "`+tip+`", "branch": "fresh", "session": "ffff"}`, now)
+	file(t, repo, ".flow/fresh/flow.json", `{"base": "main", "branch": "fresh", "session": "ffff"}`, now)
+	// The main line as a clone has it: origin/HEAD, at main.
+	run(t, repo, "", "git", "update-ref", "refs/remotes/origin/main", "main")
+	run(t, repo, "", "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	runs := `[
 	  {"repo": "app", "path": "` + repo + `", "task": "stacked", "last_at": "2026-12-01T00:00:00Z",
 	   "pr": null, "pauses": {"open": true, "last_reason": "done"}},
@@ -272,9 +273,6 @@ EOF
 
 	got := part(t, waiting.List(context.Background(), sources), waiting.PausedFlows)
 	want := []waiting.Item{{
-		Workspace: "default", What: "app: stacked", Detail: "done",
-		Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume dddd",
-	}, {
 		Workspace: "default", What: "app: merged-commit", Detail: "done",
 		Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume eeee",
 	}, {
