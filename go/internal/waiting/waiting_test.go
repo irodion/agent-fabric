@@ -233,12 +233,13 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	flow(t, repo, "rebased", "rebased", "cccc") // rebase-merged: its commit is on main, its branch still here
 	run(t, repo, "2026-11-03T00:00:00Z", "git", "cherry-pick", "rebased")
 	flow(t, repo, "odd", "x;echo", "") // a branch name a shell would split, and no session to resume
-	// A stacked run, its base a fixed commit, rebase-merged: landed on main though not on its base.
+	// Merged in ways the list doesn't tell from waiting, so they stay listed until their branch goes (Rodion's pick):
+	// a stacked run, its base a fixed commit, rebase-merged onto main, not its base.
 	start := strings.TrimSpace(run(t, repo, "", "git", "rev-list", "--max-parents=0", "HEAD"))
 	flow(t, repo, "stacked", "stacked", "dddd")
 	run(t, repo, "2026-11-04T00:00:00Z", "git", "cherry-pick", "stacked")
 	file(t, repo, ".flow/stacked/flow.json", `{"base": "`+start+`", "branch": "stacked", "session": "dddd"}`, now)
-	// One merged by a merge commit: every commit of it on main as it is.
+	// And one merged by a merge commit.
 	flow(t, repo, "merged-commit", "merged-commit", "eeee")
 	run(t, repo, "2026-11-05T00:00:00Z", "git", "merge", "-q", "--no-ff", "--no-edit", "merged-commit")
 	// One just started, with no commit of its own yet: still waiting.
@@ -271,6 +272,12 @@ EOF
 
 	got := part(t, waiting.List(context.Background(), sources), waiting.PausedFlows)
 	want := []waiting.Item{{
+		Workspace: "default", What: "app: stacked", Detail: "done",
+		Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume dddd",
+	}, {
+		Workspace: "default", What: "app: merged-commit", Detail: "done",
+		Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume eeee",
+	}, {
 		Workspace: "default", What: "app: parked", Detail: "escalated: review found 3 blocking",
 		Since: time.Date(2026, 12, 2, 7, 4, 43, 0, time.UTC), Clear: "cd ~/code/app && claude --resume 5b30-92c5",
 	}, {

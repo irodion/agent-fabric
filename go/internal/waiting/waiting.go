@@ -275,50 +275,29 @@ func (s Sources) pausedFlows(call context.Context) Part {
 	return part
 }
 
-// landed says whether a run's branch is merged, though its local branch is still here: on its base, or on the repo's
-// main line, as a stacked run's base is a fixed commit. Merged by a merge commit or a fast-forward, its tip is in that
-// line, and moved past where the run started; rebase-merged, `git cherry` marks each of its commits `-`, as their
-// patches are there. A branch with no commit of its own hasn't landed, and where git can't tell, the run stays listed.
+// landed says whether a run's branch was rebase-merged into its own base while its local branch stayed: `git cherry`
+// lists its commits, and marks each `-`, as its patch is there. Only that, so that the list never hides a run still
+// waiting (Rodion's pick, 2026-12-08): a run merged otherwise, by a merge commit or a fast-forward, or onto another
+// line than its base, stays listed until its branch goes, as does one where git can't tell.
 func (s Sources) landed(call context.Context, repo string, started flowStart) bool {
-	branch := "refs/heads/" + started.Branch
-	tip, err := s.git(call, repo, "rev-parse", "--verify", "-q", branch+"^{commit}")
-	if err != nil {
+	if started.Base == "" {
 		return false
 	}
-	tip = strings.TrimSpace(tip)
-	seen := map[string]bool{}
-	for _, line := range []string{started.Base, "origin/HEAD", "main", "master"} {
-		if line == "" || seen[line] {
-			continue
-		}
-		seen[line] = true
-		if _, err := s.git(call, repo, "rev-parse", "--verify", "-q", line+"^{commit}"); err != nil {
-			continue
-		}
-		if started.BaseSHA != "" && tip != started.BaseSHA {
-			if _, err := s.git(call, repo, "merge-base", "--is-ancestor", branch, line); err == nil {
-				return true
-			}
-		}
-		out, err := s.git(call, repo, "cherry", line, branch)
-		if err != nil || strings.TrimSpace(out) == "" {
-			continue
-		}
-		patched := true
-		for each := range strings.Lines(out) {
-			patched = patched && strings.HasPrefix(each, "-")
-		}
-		if patched {
-			return true
+	out, err := s.git(call, repo, "cherry", started.Base, "refs/heads/"+started.Branch)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return false
+	}
+	for line := range strings.Lines(out) {
+		if !strings.HasPrefix(line, "-") {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // flowStart is what a run's `.flow/<task>/flow.json` says of where it began, as `ship-flow start` wrote it.
 type flowStart struct {
 	Base    string `json:"base"`
-	BaseSHA string `json:"base_sha"`
 	Branch  string `json:"branch"`
 	Session string `json:"session"`
 }
@@ -423,7 +402,8 @@ func said(stderr string) string {
 
 // git runs git in a folder, as run does, naming the folder in its errors.
 func (s Sources) git(call context.Context, dir string, args ...string) (string, error) {
-	out, err := s.runAs(call, "git in "+dir, "git", append([]string{"-C", dir}, args...)...)
+	shown, _ := paths.Tilde(dir, s.Env) // as the commands show it: a home's path, as an agent reads it, no more
+	out, err := s.runAs(call, "git in "+shown, "git", append([]string{"-C", dir}, args...)...)
 	return string(out), err
 }
 
