@@ -75,10 +75,23 @@ def test_the_board_shows_one_workspace_at_a_time_a_lane_per_status(
 
     assert shown["workspaces"] == f"Workspace Default 2 {root} 1"
     assert shown["lanes"] == "Lanes Backlog 1 To do 0 Doing 1 Review 0 Done 0 Unsorted 0"
-    assert shown["list"] == "Doing Retry the upload github.com/me/proj"
+    assert shown["list"] == "Doing proj 1 Retry the upload"
     backlog = texts(board(panel, w=root, lane="backlog"))
-    assert backlog["list"] == "Backlog The client's own card github.com/client/app"
+    assert backlog["list"] == "Backlog app 1 The client's own card"
     assert backlog["lanes"] == "Lanes Backlog 1 To do 0 Doing 0 Review 0 Done 0 Unsorted 0"
+
+
+def test_a_lane_lists_its_cards_by_project_each_with_its_titles_label_and_key_apart(
+    lab: Lab, kb_go: Path, panel: Panel
+) -> None:
+    task(lab, kb_go, lab.repo, "add", "--title", "[fix] P-2: Sort the queue", "--assignee", "Codex", "-")
+    task(lab, kb_go, lab.repo, "add", "--title", "[made-up] <b>Plain</b>", "--machine", "-")
+
+    html = board(panel, lane="backlog")
+
+    assert texts(html)["list"] == "Backlog machine 1 <b>Plain</b> made-up proj 1 Sort the queue fix , P-2, Codex"
+    # A label picks its icon and colour only from the list's own, so an agent's word is never a class.
+    assert re.findall(r'class="tile l-([^"]*)"', html) == ["other", "fix"]
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
@@ -155,7 +168,7 @@ def test_a_move_from_the_page_moves_the_card_and_opens_it_in_its_new_lane(
         f"/tasks?{urlencode({'card': card, 'lane': 'review', 'w': root})}",
     )
     assert lane_of(lab, kb_go, client, card) == "review"
-    assert followed(panel, done)["list"].startswith("Review Retry the upload")
+    assert followed(panel, done)["list"] == "Review app 1 Retry the upload"
 
 
 def test_a_move_of_a_card_changed_since_the_page_showed_it_is_refused(lab: Lab, kb_go: Path, panel: Panel) -> None:
@@ -339,7 +352,7 @@ def test_a_card_kb_cant_read_shows_by_its_id_with_why_and_no_move_or_comment(
     card = a_card(lab, kb_go, lab.repo, "Flaky parser test")
     card_file(lab, card).write_text("not a card\n")
 
-    assert texts(board(panel, lane="unsorted"))["list"].startswith(f"Unsorted {card} unreadable: ")
+    assert texts(board(panel, lane="unsorted"))["list"].startswith(f"Unsorted Not readable 1 {card} unreadable: ")
     shown = texts(board(panel, card=card))
     assert (shown["title"], shown["problem"].startswith("unreadable: ")) == (card, True)
     assert ("move" in shown, "comment" in shown) == (False, False)

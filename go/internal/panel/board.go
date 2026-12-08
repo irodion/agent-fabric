@@ -21,9 +21,9 @@ type Board struct {
 	Space  *Space // the one shown
 	Lane   string
 	Lanes  []Lane
-	Cards  []tasks.Entry // the lane's
-	Card   *Shown        // the card asked for, nil for none
-	Said   string        // what a write from the page said, where it went back to the page
+	Groups []Group // the lane's cards, by project
+	Card   *Shown  // the card asked for, nil for none
+	Said   string  // what a write from the page said, where it went back to the page
 }
 
 // notices are what a write can say on the page it goes back to, by a word in its query: the page shows only these,
@@ -148,12 +148,14 @@ func (s Store) Board(query url.Values, now time.Time) (Board, error) {
 		return Board{}, notFound{"no such lane"}
 	}
 	counts := map[string]int{}
+	var cards []tasks.Entry
 	for _, entry := range shown.Entries {
 		counts[entry.Lane()]++
 		if entry.Lane() == board.Lane {
-			board.Cards = append(board.Cards, entry)
+			cards = append(cards, entry)
 		}
 	}
+	board.Groups = groups(cards, shown.Entries)
 	for _, name := range boardLanes {
 		board.Lanes = append(board.Lanes, Lane{Name: name, Count: counts[name]})
 	}

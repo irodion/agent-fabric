@@ -1,10 +1,11 @@
 /* kb panel's board, design C (docs/design.md §4.12): an iPadOS split view. Workspaces and lanes in a sidebar, a
-   lane's cards in a list, the chosen card beside them; in portrait, sidebar and list, and a card full width. Tap
-   only: links and forms, no script. System fonts, as the page loads nothing from elsewhere (§7). */
+   lane's cards in a list by project, each with its label's tile, the chosen card beside them; in portrait, sidebar
+   and list, and a card full width. Tap only: links and forms, no script. System fonts, as the page loads nothing
+   from elsewhere (§7). */
 :root {
   --bg: #f2f2f7; --sf: #ffffff; --ink: #1c1c1e; --mu: #6c6c70; --line: #d1d1d6; --acc: #007aff; --on: #ffffff;
   --pick: #e5efff; --bad: #d70015; --bar: rgba(255, 255, 255, .94); --bar2: rgba(242, 242, 247, .94);
-  --menu: #e3e3e8; --r: 10px;
+  --menu: #e3e3e8; --r: 10px; --bar-h: 56px;
   --sans: -apple-system, system-ui, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
   color-scheme: light;
@@ -47,7 +48,7 @@ code, .mono { font: 14px/1.4 var(--mono); overflow-wrap: anywhere }
 
 /* A nav bar: the top of the list and of the card. */
 .bar {
-  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; min-height: 56px;
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; min-height: var(--bar-h);
   padding: 6px 16px; background: var(--bar); border-bottom: 1px solid var(--line);
   -webkit-backdrop-filter: saturate(1.8) blur(18px); backdrop-filter: saturate(1.8) blur(18px);
 }
@@ -55,9 +56,41 @@ code, .mono { font: 14px/1.4 var(--mono); overflow-wrap: anywhere }
 
 /* The list: a lane's cards as cells. */
 #list { background: var(--sf); border-right: 1px solid var(--line) }
-.cells a, .cells .none { display: grid; gap: 2px; min-height: 64px; padding: 11px 16px; border-bottom: 1px solid var(--line) }
+.cells .project {
+  position: sticky; top: var(--bar-h); z-index: 1; display: flex; justify-content: space-between; gap: 8px;
+  padding: 7px 16px; background: var(--bg); border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.cells .project span { color: var(--mu); font-variant-numeric: tabular-nums }
+.cells a, .cells .none { min-height: 64px; padding: 11px 16px; border-bottom: 1px solid var(--line) }
+.cells a { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: start }
+.cells a.bad { grid-template-columns: minmax(0, 1fr); gap: 2px }
+.cells .what { display: grid; gap: 3px; min-width: 0 }
 .cells b { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere }
-.cells span { font-size: 14px; color: var(--mu); overflow-wrap: anywhere }
+.cells .meta { font-size: 14px; color: var(--mu); overflow-wrap: anywhere }
+.cells .label { font-weight: 600; color: var(--word, var(--tile)) }
+/* A label's tile, as iPadOS Settings draws an icon: white on the label's colour. Its icon is one of tasks.html's
+   symbols, and a label the list doesn't know gets the tag. */
+.icons { position: absolute; width: 0; height: 0 }
+.tile {
+  width: 36px; height: 36px; padding: 7.5px; border-radius: 9px; background: var(--tile); fill: none; stroke: #ffffff;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.l-fix { --tile: #a8201a }
+.l-visibility { --tile: #0058c4 }
+.l-feature { --tile: #18692c }
+.l-spike { --tile: #6f35ad }
+.l-deps { --tile: #855600 }
+.l-hygiene { --tile: #0a6b74 }
+.l-docs, .l-other { --tile: #55555a }
+@media (prefers-color-scheme: dark) {
+  .l-fix { --word: #ff8a80 }
+  .l-visibility { --word: #7ab5ff }
+  .l-feature { --word: #6fd686 }
+  .l-spike { --word: #c9a0f7 }
+  .l-deps { --word: #f0b74a }
+  .l-hygiene { --word: #5fcbd6 }
+  .l-docs, .l-other { --word: #b4b4b9 }
+}
 .cells a[aria-current] { background: var(--pick) }
 .cells .id { font-family: var(--mono); color: var(--bad) }
 .cells .none, .empty { color: var(--mu) }
