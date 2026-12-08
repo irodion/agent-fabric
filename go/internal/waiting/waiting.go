@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/irodion/agent-fabric/go/internal/notes"
@@ -37,10 +38,13 @@ const (
 type Sources struct {
 	Env        paths.Env
 	Workspaces []workspace.Workspace
+	Unlisted   error            // why the workspaces couldn't be listed: the parts read by workspace then say so
 	Now        func() time.Time // nil: time.Now
 	ShipFlow   string           // the program, "" where it isn't installed
 	GH         string           // GitHub's CLI, likewise
 	Wait       time.Duration    // how long a program may take; 0: 20 s
+
+	roots []string // kb's `[[workspace]]` roots, read once a list
 }
 
 // Part is one kind of waiting item, oldest first, or why it couldn't be read.
@@ -60,24 +64,41 @@ type Item struct {
 	Clear     string
 }
 
-// List reads every part; a part that can't be read says why, and the others still come.
+// List reads every part, all at once, as each waits on its own programs; a part that can't be read says why, and the
+// others still come.
 func List(call context.Context, sources Sources) []Part {
-	parts := []Part{
-		sources.ingestBranches(call), sources.quarantined(), sources.greenPullRequests(call),
-		sources.pausedFlows(call), sources.oldStatusNotes(),
+	sources.roots, _ = workspace.Roots(sources.Env)
+	reads := []func() Part{
+		func() Part { return sources.ingestBranches(call) }, sources.quarantined,
+		func() Part { return sources.greenPullRequests(call) }, func() Part { return sources.pausedFlows(call) },
+		sources.oldStatusNotes,
 	}
-	for _, part := range parts {
-		slices.SortStableFunc(part.Items, func(a, b Item) int { return a.Since.Compare(b.Since) })
+	parts := make([]Part, len(reads))
+	var group sync.WaitGroup
+	for i, read := range reads {
+		group.Go(func() {
+			parts[i] = read()
+			slices.SortStableFunc(parts[i].Items, func(a, b Item) int { return a.Since.Compare(b.Since) })
+		})
 	}
+	group.Wait()
 	return parts
 }
 
-// name is how the list names a workspace: by its root, or "default".
-func name(space workspace.Workspace) string {
+// name is how the list names a workspace: "default", or its root as the list shows a path.
+func (s Sources) name(space workspace.Workspace) string {
 	if space.Root == "" {
 		return "default"
 	}
-	return space.Root
+	return s.shown(space.Root)
+}
+
+// unlisted is a part that reads by workspace when the workspaces couldn't be listed: that, not "none waiting".
+func (s Sources) unlisted(title string) (Part, bool) {
+	if s.Unlisted == nil {
+		return Part{}, false
+	}
+	return Part{Title: title, Problem: "the workspaces can't be listed"}, true
 }
 
 // ingestBranches are each wiki's `ingest/` branches not merged into main (§4.7), waiting since their first commit
@@ -109,7 +130,7 @@ func (s Sources) ingestBranches(call context.Context) Part {
 				return items, fmt.Errorf("%s: %w", branch, err)
 			}
 			items = append(items, Item{
-				Workspace: name(space), What: branch, Since: since.UTC(),
+				Workspace: s.name(space), What: branch, Since: since.UTC(),
 				Clear: "git -C " + quote(shown) + " merge " + quote(branch),
 			})
 		}
@@ -120,13 +141,16 @@ func (s Sources) ingestBranches(call context.Context) Part {
 // each is a part read workspace by workspace: one that can't be read is named in the part's problem, and the others'
 // items stay.
 func (s Sources) each(title string, read func(workspace.Workspace) ([]Item, error)) Part {
+	if unlisted, ok := s.unlisted(title); ok {
+		return unlisted
+	}
 	part := Part{Title: title}
 	var problems []string
 	for _, space := range s.Workspaces {
 		items, err := read(space)
 		part.Items = append(part.Items, items...)
 		if err != nil {
-			problems = append(problems, name(space)+": "+err.Error())
+			problems = append(problems, s.name(space)+": "+err.Error())
 		}
 	}
 	part.Problem = strings.Join(problems, "; ")
@@ -155,7 +179,7 @@ func (s Sources) quarantined() Part {
 			}
 			relative, _ := filepath.Rel(dir, path)
 			items = append(items, Item{
-				Workspace: name(space), What: relative, Since: info.ModTime().UTC(), Clear: "rm " + quote(s.shown(path)),
+				Workspace: s.name(space), What: relative, Since: info.ModTime().UTC(), Clear: "rm " + quote(s.shown(path)),
 			})
 			return nil
 		})
@@ -188,17 +212,17 @@ func (s Sources) oldStatusNotes() Part {
 		}
 		var items []Item
 		for _, open := range notes.Open(inbox) {
-			if open.Kind != "status" || s.now().Sub(open.Time) <= staleAfter || seen[open.ID] {
+			if open.Kind != "status" || s.Clock().Sub(open.Time) <= staleAfter || seen[open.ID] {
 				continue
 			}
 			seen[open.ID] = true
 			from := defaultFrom
 			if space.Root != "" {
-				from = "cd " + quote(space.Root) + " && "
+				from = "cd " + quote(s.shown(space.Root)) + " && "
 			}
 			first, _, _ := strings.Cut(open.Text, "\n")
 			items = append(items, Item{
-				Workspace: name(space), What: open.ID + ", " + open.Scope(), Detail: first, Since: open.Time,
+				Workspace: s.name(space), What: open.ID + ", " + open.Scope(), Detail: first, Since: open.Time,
 				Clear: from + "kb note --resolve " + open.ID,
 			})
 		}
@@ -208,12 +232,12 @@ func (s Sources) oldStatusNotes() Part {
 
 // run is what the waiting list reads of one of `ship-flow runs --json`'s runs.
 type run struct {
-	Repo   string  `json:"repo"`
-	Path   string  `json:"path"`
-	Task   string  `json:"task"`
-	LastAt string  `json:"last_at"`
-	PR     *string `json:"pr"`
-	Error  string  `json:"error"`
+	Repo   string `json:"repo"`
+	Path   string `json:"path"`
+	Task   string `json:"task"`
+	LastAt string `json:"last_at"`
+	PR     string `json:"pr"` // null: none yet
+	Error  string `json:"error"`
 	Pauses struct {
 		Open       bool   `json:"open"`
 		LastReason string `json:"last_reason"`
@@ -223,18 +247,21 @@ type run struct {
 // pausedFlows are the ship-flow runs, as `ship-flow runs` lists them, whose ledger ends on a pause while their branch
 // is still in the repo: a run whose branch went, merged or dropped, is over whatever its ledger says.
 func (s Sources) pausedFlows(call context.Context) Part {
-	part := Part{Title: PausedFlows}
+	if unlisted, ok := s.unlisted(PausedFlows); ok {
+		return unlisted
+	}
 	if s.ShipFlow == "" {
-		return Part{Title: part.Title, Problem: "ship-flow isn't installed"}
+		return Part{Title: PausedFlows, Problem: "ship-flow isn't installed"}
 	}
 	out, err := s.run(call, s.ShipFlow, "runs", "--json")
 	if err != nil {
-		return Part{Title: part.Title, Problem: err.Error()}
+		return Part{Title: PausedFlows, Problem: err.Error()}
 	}
 	var runs []run
 	if err := json.Unmarshal(out, &runs); err != nil {
-		return Part{Title: part.Title, Problem: "ship-flow runs: " + err.Error()}
+		return Part{Title: PausedFlows, Problem: "ship-flow runs: " + err.Error()}
 	}
+	part := Part{Title: PausedFlows}
 	for _, each := range runs {
 		if each.Error != "" || !each.Pauses.Open {
 			continue
@@ -263,11 +290,11 @@ func (s Sources) pausedFlows(call context.Context) Part {
 		switch {
 		case started.Session != "":
 			clear = "cd " + quote(shown) + " && claude --resume " + quote(started.Session)
-		case each.PR != nil && *each.PR != "":
-			clear = *each.PR
+		case each.PR != "":
+			clear = each.PR
 		}
 		part.Items = append(part.Items, Item{
-			Workspace: name(space), What: each.Repo + ": " + each.Task,
+			Workspace: s.name(space), What: each.Repo + ": " + each.Task,
 			Detail: each.Pauses.LastReason, Since: since.UTC(), Clear: clear,
 		})
 	}
@@ -285,7 +312,7 @@ func (s Sources) landed(call context.Context, repo string, started flowStart) bo
 	if base == "" || strings.HasPrefix(base, "-") { // a base an agent wrote that git would read as an option
 		return false
 	}
-	out, err := s.git(call, repo, "cherry", base, "refs/heads/"+started.Branch, base)
+	out, err := s.git(call, repo, "cherry", base, "refs/heads/"+started.Branch)
 	if err != nil || strings.TrimSpace(out) == "" {
 		return false
 	}
@@ -308,15 +335,14 @@ type flowStart struct {
 // reviewed, as GitHub's search finds them: a bot's approval, such as Cursor's, is no review of theirs, so
 // `review:none` would leave out the ones a bot approved. They wait since they were opened.
 func (s Sources) greenPullRequests(call context.Context) Part {
-	part := Part{Title: GreenPullRequests}
 	if s.GH == "" {
-		return Part{Title: part.Title, Problem: "gh isn't installed"}
+		return Part{Title: GreenPullRequests, Problem: "gh isn't installed"}
 	}
 	out, err := s.run(call, s.GH, "search", "prs", "--owner", "@me", "--state", "open", "--checks", "success",
 		"--draft=false", "--limit", strconv.Itoa(prLimit), "--json", "url,title,createdAt,repository,number", "--",
 		"-reviewed-by:@me")
 	if err != nil {
-		return Part{Title: part.Title, Problem: err.Error()}
+		return Part{Title: GreenPullRequests, Problem: err.Error()}
 	}
 	var found []struct {
 		URL        string    `json:"url"`
@@ -328,8 +354,9 @@ func (s Sources) greenPullRequests(call context.Context) Part {
 		} `json:"repository"`
 	}
 	if err := json.Unmarshal(out, &found); err != nil {
-		return Part{Title: part.Title, Problem: "gh search prs: " + err.Error()}
+		return Part{Title: GreenPullRequests, Problem: "gh search prs: " + err.Error()}
 	}
+	part := Part{Title: GreenPullRequests}
 	for _, pr := range found {
 		part.Items = append(part.Items, Item{
 			What:   fmt.Sprintf("%s#%d", pr.Repository.NameWithOwner, pr.Number),
@@ -345,19 +372,11 @@ func (s Sources) greenPullRequests(call context.Context) Part {
 // prLimit is how many pull requests the search asks for; gh's own default is 30.
 const prLimit = 100
 
-// covers is the workspace a repo is in, as kb names a folder's (§4.11), and whether the list covers it.
+// covers is the workspace a repo is in, as kb names a folder's (§4.11), and whether the list covers it. A workspace's
+// root is resolved, by Every and by `kb paths` alike, as are the roots ForHook gives.
 func (s Sources) covers(folder string) (workspace.Workspace, bool) {
-	roots, _ := workspace.Roots(s.Env)
-	in := workspace.ForHook(folder, roots)
-	for _, space := range s.Workspaces {
-		if space.Root == in.Root {
-			return in, true
-		}
-		if resolved, err := paths.Resolve(space.Root); err == nil && space.Root != "" && resolved == in.Root {
-			return in, true
-		}
-	}
-	return in, false
+	in := workspace.ForHook(folder, s.roots)
+	return in, slices.ContainsFunc(s.Workspaces, func(space workspace.Workspace) bool { return space.Root == in.Root })
 }
 
 // run runs a program and gives what it printed, or an error with the line it said that names the error, or that it
@@ -402,8 +421,8 @@ func said(stderr string) string {
 	return first
 }
 
-// shown is a path as the list shows it, the home as `~`, as an agent reads it no more of the machine than that; as it
-// is where the home isn't known.
+// shown is a path as the list shows it, cleaned as Tilde cleans it, with the home as `~` where the home is known, so
+// that an agent reads no more of the machine than that.
 func (s Sources) shown(path string) string {
 	if shown, err := paths.Tilde(path, s.Env); err == nil {
 		return shown
@@ -444,7 +463,8 @@ func Age(now, since time.Time) string {
 	}
 }
 
-func (s Sources) now() time.Time {
+// Clock is the time now, by the sources' clock, for an item's Age.
+func (s Sources) Clock() time.Time {
 	if s.Now == nil {
 		return time.Now()
 	}

@@ -41,24 +41,11 @@ var waitingPage = template.Must(template.New("waiting").Funcs(template.FuncMap{
 // showWaiting serves /waiting: the list over every workspace, read on each request.
 func showWaiting(store Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		now := time.Now
-		if store.Now != nil {
-			now = store.Now
-		}
-		view := Waited{Now: now()}
-		spaces, err := workspace.Every(store.Env)
-		if err != nil {
-			view.Problem = err.Error() + "; kb doctor says why"
-		}
-		view.Parts = waiting.List(r.Context(), waiting.Sources{
-			Env: store.Env, Workspaces: spaces, Now: store.Now, GH: store.GH, ShipFlow: store.ShipFlow,
-		})
-		if err != nil { // the parts read workspace by workspace read none: not "none waiting"
-			for i, part := range view.Parts {
-				if part.Title != waiting.GreenPullRequests {
-					view.Parts[i] = waiting.Part{Title: part.Title, Problem: "the workspaces can't be listed"}
-				}
-			}
+		sources := waiting.Sources{Env: store.Env, Now: store.Now, GH: store.GH, ShipFlow: store.ShipFlow}
+		sources.Workspaces, sources.Unlisted = workspace.Every(store.Env)
+		view := Waited{Now: sources.Clock(), Parts: waiting.List(r.Context(), sources)}
+		if sources.Unlisted != nil {
+			view.Problem = sources.Unlisted.Error() + "; kb doctor says why"
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		render(w, waitingPage, view)

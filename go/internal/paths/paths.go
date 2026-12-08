@@ -42,14 +42,14 @@ func Data(env Env) (string, error) {
 
 // InboxDir is the default workspace's inbox.
 func InboxDir(env Env) (string, error) {
-	data, err := dataHome(env)
-	return Join(data, "agent-fabric", "inbox"), err
+	data, err := Data(env)
+	return Join(data, "inbox"), err
 }
 
 // TasksDir is the default workspace's task cards (docs/design.md §4.12).
 func TasksDir(env Env) (string, error) {
-	data, err := dataHome(env)
-	return Join(data, "agent-fabric", "tasks"), err
+	data, err := Data(env)
+	return Join(data, "tasks"), err
 }
 
 // SQLiteFile is a file as an SQLite URI, `file:` and its path, so that a ?, # or % in a folder's name is no query,
@@ -60,14 +60,14 @@ func SQLiteFile(path string) string {
 
 // StateDB is fabricd's state: the tracker's sessions and changes, the loops and flags, the drafts (docs/design.md §5).
 func StateDB(env Env) (string, error) {
-	data, err := dataHome(env)
-	return Join(data, "agent-fabric", "state.db"), err
+	data, err := Data(env)
+	return Join(data, "state.db"), err
 }
 
 // HooksDir holds the hooks' markers, one per agent session (docs/design.md §4.10).
 func HooksDir(env Env) (string, error) {
-	data, err := dataHome(env)
-	return Join(data, "agent-fabric", "hooks"), err
+	data, err := Data(env)
+	return Join(data, "hooks"), err
 }
 
 // ConfigFile is kb's own settings (docs/design.md §5).

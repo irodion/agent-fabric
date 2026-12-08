@@ -54,11 +54,12 @@ func (w Workspace) Wiki(env paths.Env) (string, error) {
 
 // Quarantine is where the workspace keeps the digests gitleaks stopped (docs/design.md §4.5).
 func (w Workspace) Quarantine(env paths.Env) (string, error) {
-	data, err := paths.Data(env)
+	data := paths.Data
 	if w.Root != "" {
-		data, err = w.data(env)
+		data = w.data
 	}
-	return paths.Join(data, "quarantine"), err
+	folder, err := data(env)
+	return paths.Join(folder, "quarantine"), err
 }
 
 // data is a root's own folder in kb's data, as Python's workspace_data names it: the root's name, and a hash of its

@@ -219,14 +219,11 @@ func (ctx Context) waiting(call context.Context, found workspace) string {
 		return "not read: " + ctx.KB + " paths names no workspace, as a kb older than this kb-go: run " +
 			"scripts/install.sh again\n"
 	}
-	parts := waiting.List(call, waiting.Sources{
+	sources := waiting.Sources{
 		Env: ctx.Env, Workspaces: []workspacepkg.Workspace{{Root: *found.Key}}, Now: ctx.Now,
 		GH: ctx.GH, ShipFlow: ctx.ShipFlow,
-	})
-	now := time.Now
-	if ctx.Now != nil {
-		now = ctx.Now
 	}
+	parts, now := waiting.List(call, sources), sources.Clock()
 	var text strings.Builder
 	for _, part := range parts {
 		text.WriteString("### " + part.Title + "\n")
@@ -237,7 +234,7 @@ func (ctx Context) waiting(call context.Context, found workspace) string {
 			text.WriteString("none\n")
 		}
 		for _, item := range part.Items {
-			text.WriteString("- " + oneLine(item.What) + ", waiting " + waiting.Age(now(), item.Since) + ": " +
+			text.WriteString("- " + oneLine(item.What) + ", waiting " + waiting.Age(now, item.Since) + ": " +
 				oneLine(item.Clear) + "\n")
 			if item.Detail != "" {
 				text.WriteString("  " + oneLine(item.Detail) + "\n")
