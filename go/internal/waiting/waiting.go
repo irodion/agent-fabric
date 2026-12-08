@@ -274,39 +274,28 @@ func (s Sources) pausedFlows(call context.Context) Part {
 	return part
 }
 
-// landed says whether a run's branch was rebase-merged while its local branch stayed: `git cherry` lists the run's own
-// commits, those since its base, and marks each `-`, as its patch is there. It looks on the base, and where the base is
-// a fixed commit, as a stacked run's is, on the repo's main line (origin/HEAD) too; a named base, a release line say,
-// only on itself, as a backport's commits are on main before it lands. Only that, so that the list never hides a run
-// still waiting (Rodion's pick, 2026-12-08): a run with no commit of its own or no base, or merged otherwise, by a merge
-// commit or a fast-forward, stays listed until its branch goes, as does one where git can't tell.
+// landed says whether a run's branch was rebase-merged into its own base while its local branch stayed: `git cherry`
+// lists the run's own commits, those since its base, and marks each `-`, as its patch is there. Only that, so that the
+// list never hides a run still waiting (Rodion's pick, 2026-12-08): patches on the main line don't say the run merged,
+// as a backport's are there before it lands, so a run whose base is a fixed commit, merged on GitHub, stays listed
+// until its branch goes, as does one with no commit of its own or no base, one merged by a merge commit or a
+// fast-forward, and one where git can't tell.
 func (s Sources) landed(call context.Context, repo string, started flowStart) bool {
 	base := started.Base
 	if base == "" || strings.HasPrefix(base, "-") { // a base an agent wrote that git would read as an option
 		return false
 	}
-	lines := []string{base}
-	if commitID.MatchString(base) {
-		lines = append(lines, "origin/HEAD")
+	out, err := s.git(call, repo, "cherry", base, "refs/heads/"+started.Branch, base)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return false
 	}
-	for _, line := range lines {
-		out, err := s.git(call, repo, "cherry", line, "refs/heads/"+started.Branch, base)
-		if err != nil || strings.TrimSpace(out) == "" {
-			continue
-		}
-		patched := true
-		for each := range strings.Lines(out) {
-			patched = patched && strings.HasPrefix(each, "-")
-		}
-		if patched {
-			return true
+	for line := range strings.Lines(out) {
+		if !strings.HasPrefix(line, "-") {
+			return false
 		}
 	}
-	return false
+	return true
 }
-
-// commitID is a base given as a commit's id rather than a branch's name.
-var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // flowStart is what a run's `.flow/<task>/flow.json` says of where it began, as `ship-flow start` wrote it.
 type flowStart struct {
@@ -419,7 +408,7 @@ func (s Sources) shown(path string) string {
 	if shown, err := paths.Tilde(path, s.Env); err == nil {
 		return shown
 	}
-	return path
+	return paths.Join(path) // as Tilde would have it, but for the home
 }
 
 // git runs git in a folder, as run does, naming the folder in its errors.
