@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/irodion/agent-fabric/go/internal/tasks"
+	"github.com/irodion/agent-fabric/go/internal/waiting"
 )
 
 //go:embed assets/panel.css assets/panel.js assets/tasks.css
@@ -83,16 +84,12 @@ func pair(view View, item any) map[string]any {
 
 // ago says how long before `now` a time was, roughly.
 func ago(now, at time.Time) string {
-	switch gone := now.Sub(at); {
+	switch {
 	case at.IsZero():
 		return "at an unknown time"
-	case gone < time.Minute:
+	case now.Sub(at) < time.Minute:
 		return "just now"
-	case gone < time.Hour:
-		return fmt.Sprintf("%d min ago", int(gone.Minutes()))
-	case gone < 48*time.Hour:
-		return fmt.Sprintf("%d h ago", int(gone.Hours()))
 	default:
-		return fmt.Sprintf("%d days ago", int(gone.Hours()/24))
+		return waiting.Age(now, at) + " ago"
 	}
 }

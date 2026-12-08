@@ -1124,12 +1124,12 @@ changes on disk, polled every half second.
     reason: `claude --resume <session>` in the repo. A run whose branch went, merged or dropped, is over whatever its
     ledger says, as #67 and #68 ended on a pause after their merge, and so is one rebase-merged into its own base with
     its local branch left: each of the run's own commits, those since its base, there by its patch, as `git cherry`
-    finds. Only that: six review rounds of wider checks (merge commits, fast-forwards, an ancestry test, the main line,
-    `origin/HEAD`, for every run or only those on a fixed commit) each hid a run still waiting in some other case, as
+    finds, which needs the base as it is now, fetched or pulled. Only that: wider checks (merge commits,
+    fast-forwards, an ancestry test, the main line, `origin/HEAD`) each hid a run still waiting in some other case, as
     patches on the main line don't say the run merged (a backport's are there before it lands), so the list errs
-    toward listing (Rodion's pick, 2026-12-08). Most runs' base is a fixed commit, so one rebase-merged on GitHub, as
-    task-cards-design was as #73, stays listed until its local branch is deleted, as does one with no commit of its
-    own or no base, or merged any other way. `ship-flow runs --json` lists them, from its own
+    toward listing (Rodion's pick, 2026-12-08). A run whose base is a fixed commit, as task-cards-design's was when
+    it was rebase-merged as #73, stays listed until its local branch is deleted, as does one with no commit of its own
+    or no base, or merged any other way. `ship-flow runs --json` lists them, from its own
     default folder, `~/code`, so a repo outside it isn't seen;
   - a status note open for over 14 days, once by its id, though a machine note has a copy in each workspace that
     shares them: `kb note --resolve <id>`, from the workspace's root, or the home for the default, as kb resolves a

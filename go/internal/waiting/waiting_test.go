@@ -3,6 +3,7 @@
 package waiting_test
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
@@ -213,14 +214,7 @@ func flow(t *testing.T, repo, task, branch, session string) {
 		run(t, repo, "", "git", "switch", "-q", "main")
 	}
 	file(t, repo, ".flow/"+task+"/flow.json", `{"task": "`+task+`", "base": "main", "branch": "`+
-		strings.ReplaceAll(cmpOr(branch, task), `"`, `\"`)+`", "session": "`+session+`"}`, now)
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
+		strings.ReplaceAll(cmp.Or(branch, task), `"`, `\"`)+`", "session": "`+session+`"}`, now)
 }
 
 func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatClearsIt(t *testing.T) {
@@ -245,8 +239,9 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	// One just started, with no commit of its own yet: still waiting.
 	run(t, repo, "", "git", "branch", "fresh")
 	file(t, repo, ".flow/fresh/flow.json", `{"base": "main", "branch": "fresh", "session": "ffff"}`, now)
-	// Still waiting, though origin/HEAD holds patches they carry: a stacked run with no commit of its own yet, its
-	// parent rebase-merged; a backport, its base a release line, its commits picked from main; a run that names no base.
+	// Still waiting, though the main line holds patches they carry, so a check on it would hide them: a stacked run
+	// with no commit of its own yet, its parent rebase-merged; a backport, its base a release line, its commits picked
+	// from main; a run that names no base.
 	flow(t, repo, "parent", "parent", "")
 	run(t, repo, "2026-11-06T00:00:00Z", "git", "cherry-pick", "parent")
 	parent := strings.TrimSpace(run(t, repo, "", "git", "rev-parse", "parent"))
@@ -260,7 +255,7 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	flow(t, repo, "nobase", "nobase", "")
 	run(t, repo, "2026-11-08T00:00:00Z", "git", "cherry-pick", "nobase")
 	file(t, repo, ".flow/nobase/flow.json", `{"branch": "nobase", "session": "iiii"}`, now)
-	// The main line as a clone has it: origin/HEAD, at main.
+	// The main line as a clone names it, origin/HEAD, which the list leaves alone (Rodion's pick).
 	run(t, repo, "", "git", "update-ref", "refs/remotes/origin/main", "main")
 	run(t, repo, "", "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	runs := `[
@@ -336,7 +331,7 @@ func TestAListOfOneWorkspaceLeavesOutTheFlowsOfReposInAnother(t *testing.T) {
 	sources.Workspaces = []workspace.Workspace{{Root: root}}
 
 	got := part(t, waiting.List(context.Background(), sources), waiting.PausedFlows)
-	if got.Problem != "" || len(got.Items) != 1 || got.Items[0].Workspace != root ||
+	if got.Problem != "" || len(got.Items) != 1 || got.Items[0].Workspace != "~/work" || // as the Tasks board names it
 		got.Items[0].Clear != "cd ~/work/app && claude --resume s-in" {
 		t.Fatalf("got %+v", got)
 	}
