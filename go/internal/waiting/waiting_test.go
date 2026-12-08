@@ -244,6 +244,21 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	// One just started, with no commit of its own yet: still waiting.
 	run(t, repo, "", "git", "branch", "fresh")
 	file(t, repo, ".flow/fresh/flow.json", `{"base": "main", "branch": "fresh", "session": "ffff"}`, now)
+	// Still waiting, though origin/HEAD holds patches they carry: a stacked run with no commit of its own yet, its
+	// parent rebase-merged; a backport, its base a release line, its commits picked from main; a run that names no base.
+	flow(t, repo, "parent", "parent", "")
+	run(t, repo, "2026-11-06T00:00:00Z", "git", "cherry-pick", "parent")
+	parent := strings.TrimSpace(run(t, repo, "", "git", "rev-parse", "parent"))
+	run(t, repo, "", "git", "branch", "child", "parent")
+	file(t, repo, ".flow/child/flow.json", `{"base": "`+parent+`", "branch": "child", "session": "gggg"}`, now)
+	run(t, repo, "", "git", "branch", "release", start)
+	run(t, repo, "", "git", "switch", "-qc", "backport", "release")
+	run(t, repo, "2026-11-07T00:00:00Z", "git", "cherry-pick", "rebased")
+	run(t, repo, "", "git", "switch", "-q", "main")
+	file(t, repo, ".flow/backport/flow.json", `{"base": "release", "branch": "backport", "session": "hhhh"}`, now)
+	flow(t, repo, "nobase", "nobase", "")
+	run(t, repo, "2026-11-08T00:00:00Z", "git", "cherry-pick", "nobase")
+	file(t, repo, ".flow/nobase/flow.json", `{"branch": "nobase", "session": "iiii"}`, now)
 	// The main line as a clone has it: origin/HEAD, at main.
 	run(t, repo, "", "git", "update-ref", "refs/remotes/origin/main", "main")
 	run(t, repo, "", "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
@@ -252,6 +267,12 @@ func TestAFlowWhoseLedgerEndsOnAPauseWaitsWhileItsBranchIsHereWithTheResumeThatC
 	   "pr": null, "pauses": {"open": true, "last_reason": "done"}},
 	  {"repo": "app", "path": "` + repo + `", "task": "merged-commit", "last_at": "2026-12-01T00:00:00Z",
 	   "pr": null, "pauses": {"open": true, "last_reason": "done"}},
+	  {"repo": "app", "path": "` + repo + `", "task": "child", "last_at": "2026-12-05T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "child"}},
+	  {"repo": "app", "path": "` + repo + `", "task": "backport", "last_at": "2026-12-06T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "backport"}},
+	  {"repo": "app", "path": "` + repo + `", "task": "nobase", "last_at": "2026-12-07T00:00:00Z",
+	   "pr": null, "pauses": {"open": true, "last_reason": "nobase"}},
 	  {"repo": "app", "path": "` + repo + `", "task": "fresh", "last_at": "2026-12-04T00:00:00Z",
 	   "pr": null, "pauses": {"open": true, "last_reason": "asking first"}},
 	  {"repo": "app", "path": "` + repo + `", "task": "rebased", "last_at": "2026-12-01T00:00:00Z",
@@ -285,6 +306,13 @@ EOF
 		Workspace: "default", What: "app: fresh", Detail: "asking first",
 		Since: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), Clear: "cd ~/code/app && claude --resume ffff",
 	}}
+	for i, task := range []string{"child", "backport", "nobase"} {
+		want = append(want, waiting.Item{
+			Workspace: "default", What: "app: " + task, Detail: task,
+			Since: time.Date(2026, 12, 5+i, 0, 0, 0, 0, time.UTC),
+			Clear: "cd ~/code/app && claude --resume " + strings.Repeat(string(rune('g'+i)), 4),
+		})
+	}
 	if got.Problem != "" || !equal(got.Items, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
