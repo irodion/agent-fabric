@@ -1874,10 +1874,15 @@ Reproduced with --count 50.
   which never leaves the machine either and is how the tests post to a fake receiver. There is no switch for tests.
   A redirect isn't followed, and a post gives up after 3 s. Nothing about a post fails or holds up the write: the
   command starts `kb-go notify`, a process in a session of its own, and ends, and the board posts from a goroutine
-  after its answer. A burst of moves posts once: each post waits 3 s, reads the card again, and is sent only if the
-  card is still in the lane it names, so the last move of a burst is the one sent. A move within its own lane posts
-  nothing, and nothing is stored about what was sent. A failed post, or a `[notify]` set wrong, is one line in
-  `notify.log` in kb's data folder, which names neither the address nor the secret. Nothing is retried. A hand edit
+  after its answer. A burst of moves is coalesced: each post waits 3 s, reads the card again, and is sent only if the
+  card is still in the lane it names, so a burst through several lanes posts its last move alone. A burst that comes
+  back to a lane it passed posts each move into the lane it ended in, as nothing is stored about what was sent; a
+  move within its own lane posts nothing. `kb-go notify` takes its event from its command line, which any process
+  can give it, so it sends only what a writer could have: a lane change between lanes' names, by any actor but
+  `panel`, which only the board's own move names. A failed post, or a `[notify]` set wrong, is one line in
+  `notify.log` in kb's data folder, which names neither the secret nor the address's path or query, though a
+  network error can name its host. Nothing is retried. An empty secret file, or one that isn't a regular file, is
+  a failure. A hand edit
   of a card's status posts nothing, since no writer sees it. From an agent's sandbox, a post goes only where its
   network allow list lets it, and a sandbox that ends its command's processes ends the post with them. That's
   documented, not worked around: the sandboxes stay as they are.

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/irodion/agent-fabric/go/internal/paths"
@@ -34,10 +36,17 @@ func Start(env paths.Env, store tasks.Store, event Event) {
 	}
 }
 
-// Main is `kb-go notify`'s: the event Start handed over, read back and delivered.
+// Main is `kb-go notify`'s: the event Start handed over, read back and delivered. Any process can run it with any
+// event, so it signs only one kb's own writers could have sent: a lane change between lanes' names, by an actor kb
+// would sign, never the board, which only the panel's own goroutine names.
 func Main(env paths.Env, dir, event string) {
 	var parsed Event
-	if json.Unmarshal([]byte(event), &parsed) != nil {
+	if json.Unmarshal([]byte(event), &parsed) != nil || parsed.Event != "task.lane" ||
+		strings.EqualFold(strings.TrimSpace(parsed.Actor), "panel") {
+		return
+	}
+	lanes := append(slices.Clone(tasks.Lanes), tasks.Unsorted)
+	if parsed.From != nil && (!slices.Contains(lanes, *parsed.From) || *parsed.From == parsed.To) {
 		return
 	}
 	Deliver(env, tasks.Store{Dir: dir}, parsed, Settle)

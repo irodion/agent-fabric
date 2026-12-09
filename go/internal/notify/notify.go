@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -81,9 +82,9 @@ var client = &http.Client{
 }
 
 // readSecret is the secret file's text but its trailing newlines, as the shell's $(cat) reads it, from a regular
-// file only its owner can read: mode 600, or 400.
+// file only its owner can read: mode 600, or 400. It's opened without blocking, so a FIFO there can't hang the post.
 func readSecret(name string) ([]byte, error) {
-	file, err := os.Open(name)
+	file, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("can't read the secret file: %w", err)
 	}
@@ -100,5 +101,9 @@ func readSecret(name string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("can't read the secret file: %w", err)
 	}
-	return bytes.TrimRight(secret, "\n"), nil
+	secret = bytes.TrimRight(secret, "\n")
+	if len(secret) == 0 { // a key anyone could sign with
+		return nil, errors.New("the secret file is empty")
+	}
+	return secret, nil
 }

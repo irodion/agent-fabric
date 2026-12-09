@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -145,6 +146,31 @@ func TestASecretOthersCanReadIsRefusedAndNothingIsSent(t *testing.T) {
 	select {
 	case <-got:
 		t.Error("sent with a secret others can read")
+	default:
+	}
+}
+
+func TestASecretFileThatWouldBlockOrIsEmptyIsRefusedAtOnce(t *testing.T) {
+	server, got := receiver(t, http.StatusOK)
+	fifo := filepath.Join(t.TempDir(), "secret")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{fifo, secretFile(t, "\n", 0o600), secretFile(t, "", 0o600)} {
+		done := make(chan error, 1)
+		go func() { done <- Send(context.Background(), Settings{server.URL, file}, moved(), time.Now()) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: sent", file)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: still opening it", file)
+		}
+	}
+	select {
+	case <-got:
+		t.Error("sent without a secret")
 	default:
 	}
 }
