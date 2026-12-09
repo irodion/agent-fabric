@@ -1878,8 +1878,9 @@ Reproduced with --count 50.
   card is still in the lane it names, so a burst through several lanes posts its last move alone. A burst that comes
   back to a lane it passed posts each move into the lane it ended in, as nothing is stored about what was sent; a
   move within its own lane posts nothing. `kb-go notify` takes its event from its command line, which any process
-  can give it, so it sends only what a writer could have: a lane change between lanes' names, by any actor but
-  `panel`, which only the board's own move names. A failed post, or a `[notify]` set wrong, is one line in
+  can give it, so it sends only what a writer could have: a new card in `backlog`, or a move into another lane from
+  a lane's name, at a UTC time, by any actor but `panel`, which only the board's own move names, about a card in a
+  workspace's own tasks folder. A failed post, or a `[notify]` set wrong, is one line in
   `notify.log` in kb's data folder, which names neither the secret nor the address's path or query, though a
   network error can name its host. Nothing is retried. An empty secret file, or one that isn't a regular file, is
   a failure. A hand edit

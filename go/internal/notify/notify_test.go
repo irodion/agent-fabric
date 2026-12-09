@@ -156,7 +156,8 @@ func TestASecretFileThatWouldBlockOrIsEmptyIsRefusedAtOnce(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{fifo, secretFile(t, "\n", 0o600), secretFile(t, "", 0o600)} {
+	for _, file := range []string{fifo, secretFile(t, "\n", 0o600), secretFile(t, "", 0o600),
+		secretFile(t, " \r\n", 0o600)} {
 		done := make(chan error, 1)
 		go func() { done <- Send(context.Background(), Settings{server.URL, file}, moved(), time.Now()) }()
 		select {
