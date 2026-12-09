@@ -283,21 +283,25 @@ func version(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Move rewrites the card's status line and nothing else.
-func (s Store) Move(id, status string) error { return s.move(id, status, nil) }
+// Move rewrites the card's status line and nothing else, and gives the lane the card was in: a lane's name, never
+// the status's own text, which an agent can write.
+func (s Store) Move(id, status string) (string, error) { return s.move(id, status, nil) }
 
 // MoveFrom moves the card only where it is still as it was read, by the Version Get gave, and is ErrChanged where
 // not, so that a page left open can't undo a newer move or skip a newer comment (docs/design.md §4.12).
-func (s Store) MoveFrom(id, status, read string) error { return s.move(id, status, &read) }
+func (s Store) MoveFrom(id, status, read string) (string, error) { return s.move(id, status, &read) }
 
-func (s Store) move(id, status string, read *string) error {
+func (s Store) move(id, status string, read *string) (string, error) {
 	if !slices.Contains(Lanes, status) {
-		return fmt.Errorf("%q is no lane: %s", status, strings.Join(Lanes, ", "))
+		return "", fmt.Errorf("%q is no lane: %s", status, strings.Join(Lanes, ", "))
 	}
-	return s.update(id, func(text string) (string, error) {
+	var from string
+	err := s.update(id, func(text string) (string, error) {
 		if read != nil && version(text) != *read { // under the card's lock: no write comes between
 			return "", ErrChanged
 		}
+		card, _ := Parse(id, text) // it passed when update read it
+		from = card.Lane()
 		head, rest, _ := split(text) // the card passed Parse, so it has front matter
 		var lines []string
 		for line := range strings.SplitSeq(strings.TrimSuffix(head, "\n"), "\n") {
@@ -308,6 +312,7 @@ func (s Store) move(id, status string, read *string) error {
 		}
 		return "---\n" + strings.Join(lines, "\n") + "\n---\n" + rest, nil
 	})
+	return from, err
 }
 
 // MaxComment is a comment's length at most, in characters: a note's (docs/design.md §4.10).

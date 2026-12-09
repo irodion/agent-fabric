@@ -18,6 +18,7 @@ import (
 
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
 	"github.com/irodion/agent-fabric/go/internal/notes"
+	"github.com/irodion/agent-fabric/go/internal/notify"
 	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/tasks"
 )
@@ -124,8 +125,15 @@ func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string
 			return "", usagef("%q is no lane: %s", rest[1], strings.Join(tasks.Lanes, ", "))
 		}
 		store, err := ctx.Store(call)
-		if err == nil {
-			err = store.Move(rest[0], rest[1])
+		if err != nil {
+			return "", err
+		}
+		from, err := store.Move(rest[0], rest[1])
+		if err == nil && from != rest[1] { // a move within its lane changes nothing to tell
+			announce(ctx, store, rest[0], &from, rest[1], func() string {
+				signature, _ := ctx.Sign(call, "") // who moved it, as a note would be signed; "" where kb can't tell
+				return signature["name"]
+			})
 		}
 		return "", err
 	case "comment":
@@ -227,7 +235,19 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 		return "", err
 	}
 	card = added
+	announce(ctx, store, card.ID, nil, card.Lane(), func() string { return card.Agent["name"] })
 	return card.ID + " " + filepath.Join(store.Dir, card.ID, "card.md") + "\n", nil
+}
+
+// announce has a card's lane change posted where `[notify]` is set (docs/design.md §4.12), by a process of its own
+// that the command doesn't wait for. Nothing about it fails the write, which is done: a `[notify]` set wrong is the
+// child's to log. actor is asked only where something is posted, as signing a move asks the Python kb.
+func announce(ctx kbmcp.Context, store tasks.Store, id string, from *string, to string, actor func() string) {
+	if settings, err := notify.ReadSettings(ctx.Env); err == nil && settings == (notify.Settings{}) {
+		return
+	}
+	notify.Start(ctx.Env, store, notify.Event{Event: "task.lane", Card: id, From: from, To: to, Actor: actor(),
+		Time: now(ctx).UTC().Format(time.RFC3339)})
 }
 
 // allUTF8 checks each value on its own: joined, two halves of a character, one at the end of a value and one at

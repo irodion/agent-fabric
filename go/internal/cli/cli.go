@@ -13,6 +13,7 @@ import (
 
 	"github.com/irodion/agent-fabric/go/internal/index"
 	"github.com/irodion/agent-fabric/go/internal/kbmcp"
+	"github.com/irodion/agent-fabric/go/internal/notify"
 )
 
 // commands are the commands kb-go serves, as the Python kb's GO_COMMANDS names them.
@@ -85,6 +86,10 @@ func Run(args []string, ctx kbmcp.Context, stdout, stderr io.Writer) int {
 		if err == nil {
 			out = "kb reindex: " + out + "\n"
 		}
+	case len(args) == 3 && args[0] == "notify":
+		// notify.Start's child alone, so no usage line: it posts a card's lane change once the card settles (§4.12).
+		notify.Main(ctx.Env, args[1], args[2])
+		return 0
 	case len(args) >= 3 && args[0] == "index":
 		// The writers' alone, so no usage line: fabricd's digester and kb ingest name the index and its page folders,
 		// as kb paths does, after they write (docs/design.md §4.9).

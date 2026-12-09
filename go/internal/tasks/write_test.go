@@ -18,7 +18,7 @@ func TestMoveRewritesTheStatusLineAndNothingElse(t *testing.T) {
 	id := add(t, store, "a", "todo")
 	edit(t, store, id, "What the task is", "A hand edit  kept   as it is")
 	before := read(t, store, id)
-	if err := store.Move(id, "review"); err != nil {
+	if _, err := store.Move(id, "review"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := read(t, store, id), strings.Replace(before, `status: "todo"`, `status: "review"`, 1); got != want {
@@ -26,11 +26,25 @@ func TestMoveRewritesTheStatusLineAndNothingElse(t *testing.T) {
 	}
 }
 
+func TestMoveGivesTheLaneTheCardWasIn(t *testing.T) {
+	store := newStore(t)
+	id := add(t, store, "a", "todo")
+	odd := add(t, store, "b", "wip: from a hand edit")
+	for _, want := range []struct{ id, to, from string }{
+		{id, "doing", "todo"}, {id, "doing", "doing"}, {odd, "done", tasks.Unsorted}, // never the status's own text
+	} {
+		from, err := store.Move(want.id, want.to)
+		if err != nil || from != want.from {
+			t.Errorf("%s to %s: from %q, %v; want %q", want.id, want.to, from, err, want.from)
+		}
+	}
+}
+
 func TestMoveTakesOnlyALanesName(t *testing.T) {
 	store := newStore(t)
 	id := add(t, store, "a", "todo")
 	for _, status := range []string{"unsorted", "Doing", "wip", ""} {
-		if err := store.Move(id, status); err == nil {
+		if _, err := store.Move(id, status); err == nil {
 			t.Errorf("%q: moved", status)
 		}
 	}
@@ -90,7 +104,7 @@ func TestNoWriterTouchesACardKbCantRead(t *testing.T) {
 	source := attachmentSource(t, "x.png", "png")
 	_, attachErr := store.Attach(id, source, "x.png")
 	for name, err := range map[string]error{
-		"move": store.Move(id, "done"), "comment": store.Comment(id, "Codex", "x", later), "attach": attachErr,
+		"move": errOf(store.Move(id, "done")), "comment": store.Comment(id, "Codex", "x", later), "attach": attachErr,
 	} {
 		if err == nil || !strings.Contains(err.Error(), "unreadable") {
 			t.Errorf("%s: %v", name, err)
@@ -106,7 +120,7 @@ func TestNoWriterTouchesACardKbCantRead(t *testing.T) {
 
 func TestWritesToACardThatIsntThereFail(t *testing.T) {
 	store := newStore(t)
-	if err := store.Move("t000000", "done"); err == nil {
+	if _, err := store.Move("t000000", "done"); err == nil {
 		t.Fatal("moved")
 	}
 	if err := (tasks.Store{Dir: filepath.Join(t.TempDir(), "none")}).Comment("t000000", "Codex", "x", later); err == nil {
@@ -213,7 +227,7 @@ func TestASymbolicLinkedCardFileIsRefused(t *testing.T) {
 	if entry.Card != nil || !strings.Contains(entry.Problem, "symbolic link") {
 		t.Fatalf("entry %+v", entry)
 	}
-	if err := store.Move(id, "done"); err == nil {
+	if _, err := store.Move(id, "done"); err == nil {
 		t.Fatal("moved")
 	}
 	if data, _ := os.ReadFile(target); strings.Contains(string(data), `"done"`) {
@@ -303,7 +317,7 @@ func TestAFifoOrFolderAsTheCardOrItsLockIsRefusedWithoutBlocking(t *testing.T) {
 				must(t, os.Mkdir(path, 0o755))
 			}
 			done := make(chan error)
-			go func() { done <- store.Move(id, "done") }()
+			go func() { done <- errOf(store.Move(id, "done")) }()
 			select {
 			case err := <-done:
 				if err == nil || !strings.Contains(err.Error(), "not a regular file") {
@@ -337,7 +351,7 @@ func TestALockThatIsASymbolicLinkIsRefused(t *testing.T) {
 	id := add(t, store, "a", "todo")
 	target := filepath.Join(t.TempDir(), "target")
 	must(t, os.Symlink(target, filepath.Join(store.Dir, id, ".lock")))
-	if err := store.Move(id, "done"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+	if _, err := store.Move(id, "done"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Fatalf("%v", err)
 	}
 	if _, err := os.Lstat(target); err == nil {
@@ -349,7 +363,7 @@ func TestACrashsTempFileNeitherShowsNorBlocksAWrite(t *testing.T) {
 	store := newStore(t)
 	id := add(t, store, "a", "todo")
 	must(t, os.WriteFile(filepath.Join(store.Dir, id, ".card.md.0011223344556677.tmp"), []byte("half"), 0o644))
-	must(t, store.Move(id, "done"))
+	must(t, errOf(store.Move(id, "done")))
 	entry, _ := store.Get(id)
 	if entry.Card == nil || entry.Card.Status != "done" || len(entry.Attachments) != 0 {
 		t.Fatalf("entry %+v", entry)
@@ -390,12 +404,15 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// errOf is a move's error alone, where a test doesn't look at the lane it was in.
+func errOf(_ string, err error) error { return err }
+
 func TestACardWithWindowsLineEndingsStaysReadableAfterAMoveAndAComment(t *testing.T) {
 	store := newStore(t)
 	id := add(t, store, "a", "todo")
 	path := filepath.Join(store.Dir, id, "card.md")
 	must(t, os.WriteFile(path, []byte(strings.ReplaceAll(read(t, store, id), "\n", "\r\n")), 0o644))
-	must(t, store.Move(id, "doing"))
+	must(t, errOf(store.Move(id, "doing")))
 	must(t, store.Comment(id, "Codex", "x", later))
 	entry, _ := store.Get(id)
 	if entry.Card == nil || entry.Card.Status != "doing" || !strings.Contains(entry.Card.Comments, "· Codex\nx") {
@@ -516,7 +533,7 @@ func TestAMoveOnACardWhoseFrontMatterEndsTheFileAddsNoBody(t *testing.T) {
 	full := read(t, store, id)
 	text := full[:4+strings.Index(full[4:], "---\n")+3] // the front matter alone, ending "---" without a newline
 	must(t, os.WriteFile(filepath.Join(store.Dir, id, "card.md"), []byte(text), 0o644))
-	must(t, store.Move(id, "doing"))
+	must(t, errOf(store.Move(id, "doing")))
 	entry, _ := store.Get(id)
 	if entry.Card == nil || entry.Card.Description != "" || strings.Count(read(t, store, id), "---\n") != 2 {
 		t.Fatalf("card.md:\n%s", read(t, store, id))

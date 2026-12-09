@@ -1859,6 +1859,28 @@ Reproduced with --count 50.
   `[label] KEY: title` for show only, and the card, its page, `kb task` and the MCP tools keep the title whole. The
   label is the agent's text, so its tile and colour come from the list's own seven (`fix`, `visibility`, `feature`,
   `spike`, `deps`, `hygiene`, `docs`), any other label gets a plain one, and the word shows escaped.
+- **Lane changes to a webhook** (decided 2026-12-09). First Mate, which watches the board for me, learned of a move
+  only from its sweep every three hours. A card added, or moved to another lane by `kb task move` or the board, now
+  posts a small event to a webhook, so it can be woken at once, as Claude Code's own hooks already wake it. It's off
+  unless kb's config sets both `[notify] url` and `secret_file`, and there is no default address. The event has no
+  free text: `{"event": "task.lane", "workspace", "card", "project", "from", "to", "actor", "time"}`, with `from`
+  null for a new card, a lane's name never a status's own text (`unsorted` for one that names none), the workspace
+  as `default` or its root from kb's config, the project the card's own where it reads as an id, and the actor the
+  move's signature (§4.10), the card's for a new one, or `panel`. No title, description or comment is sent, as an
+  agent wrote them. A post is signed as First Mate's hook signs its own, `X-Firstmate-Signature: t=<unix
+  time>,v1=<HMAC-SHA256 of "<t>.<body>">`, with the secret read at each send from `secret_file`, outside the repo,
+  which must be a file only its owner can read (mode 600). The secret never leaves the machine, so it can't reach a
+  card, the event, a log, a digest or the wiki. The address is `https://`, or plain `http://` to `127.0.0.1` alone,
+  which never leaves the machine either and is how the tests post to a fake receiver. There is no switch for tests.
+  A redirect isn't followed, and a post gives up after 3 s. Nothing about a post fails or holds up the write: the
+  command starts `kb-go notify`, a process in a session of its own, and ends, and the board posts from a goroutine
+  after its answer. A burst of moves posts once: each post waits 3 s, reads the card again, and is sent only if the
+  card is still in the lane it names, so the last move of a burst is the one sent. A move within its own lane posts
+  nothing, and nothing is stored about what was sent. A failed post, or a `[notify]` set wrong, is one line in
+  `notify.log` in kb's data folder, which names neither the address nor the secret. Nothing is retried. A hand edit
+  of a card's status posts nothing, since no writer sees it. From an agent's sandbox, a post goes only where its
+  network allow list lets it, and a sandbox that ends its command's processes ends the post with them. That's
+  documented, not worked around: the sandboxes stay as they are.
 - **Built** (2026-12-05): `list_tasks(project?, status?, all_projects?)` and `get_task(id)` in `kb mcp`, read-only.
   Each answers what its twin prints, `kb task list` or `kb task show`, through the same code in kb-go, so the
   filters, the default, a card kb can't read or refuses, and the header and markers are the CLI's. Neither makes
@@ -1893,6 +1915,7 @@ Reproduced with --count 50.
 | `~/.local/share/agent-fabric/inbox/` | notes from `kb note`; `done/` once ingested (§4.10) | no (backed up) |
 | `~/.local/share/agent-fabric/tasks/` | task cards from `kb task`, a folder each with its attachments (§4.12) | no (backed up) |
 | `~/.local/share/agent-fabric/hooks/` | one marker per agent session, for the hooks, `kb note` and `kb doctor`; removed after 7 days without a hook (§4.10) | no |
+| `~/.local/share/agent-fabric/notify.log` | a line per lane change that wasn't posted, and why (§4.12) | no |
 | `~/.agentsview/` | agentsview config + archive | no (backed up) |
 | `~/wiki/` | the default workspace's wiki repo | yes |
 
@@ -1977,6 +2000,10 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
   itself. So, like a note's, a card's text reaches the model of the agent that reads it, and that
   model's vendor, with no gitleaks pass, while ingest's model doesn't read cards and the wiki doesn't take them. Every
   file under `tasks/` is the agent's, and kb and the panel read, show and serve them only under §4.12's rules.
+- A task card's lane change can be posted to a webhook, off unless `[notify]` names one (§4.12, 2026-12-09). The
+  post carries ids, lanes, a project id and a signature's name, never a card's text, and is signed with an HMAC
+  whose secret stays in its file. The address must be HTTPS, but for plain HTTP to 127.0.0.1, and a redirect isn't
+  followed. What reaches the receiver is that a card in a workspace moved, and who moved it.
 - The waiting list (§4.8) asks GitHub, through `gh` and its login, for my open pull requests, each time the panel's
   `/waiting` page opens or catchup runs; it sends only that query. Their titles, ship-flow's pause reasons and old
   status notes' first lines reach an agent through catchup, under the untrusted header, the notes of its own
