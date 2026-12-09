@@ -23,7 +23,7 @@ func TestAMoveForACardThatChangedSinceItWasReadIsRefused(t *testing.T) {
 	must(t, err)
 	must(t, store.Comment(id, "Codex", "A newer comment the page didn't show.", later))
 
-	if err := store.MoveFrom(id, "doing", shown.Version()); !errors.Is(err, tasks.ErrChanged) {
+	if _, err := store.MoveFrom(id, "doing", shown.Version()); !errors.Is(err, tasks.ErrChanged) {
 		t.Fatalf("err %v, want ErrChanged", err)
 	}
 	if !strings.Contains(read(t, store, id), `status: "todo"`) {
@@ -31,7 +31,7 @@ func TestAMoveForACardThatChangedSinceItWasReadIsRefused(t *testing.T) {
 	}
 	now, err := store.Get(id)
 	must(t, err)
-	must(t, store.MoveFrom(id, "doing", now.Version()))
+	must(t, errOf(store.MoveFrom(id, "doing", now.Version())))
 	if !strings.Contains(read(t, store, id), `status: "doing"`) {
 		t.Fatal("the card didn't move")
 	}
@@ -45,7 +45,7 @@ func TestAMoveForACardAsReadWithWindowsLineEndingsGoesThrough(t *testing.T) {
 	shown, err := store.Get(id)
 	must(t, err)
 
-	must(t, store.MoveFrom(id, "review", shown.Version()))
+	must(t, errOf(store.MoveFrom(id, "review", shown.Version())))
 
 	if !strings.Contains(read(t, store, id), `status: "review"`) {
 		t.Fatal("the card didn't move")
@@ -158,7 +158,7 @@ func TestAMoveForAVersionThatIsntOneIsRefused(t *testing.T) {
 	store := newStore(t)
 	id := add(t, store, "a", "todo")
 	for _, version := range []string{"", "0", strings.Repeat("0", 64)} {
-		if err := store.MoveFrom(id, "doing", version); !errors.Is(err, tasks.ErrChanged) {
+		if _, err := store.MoveFrom(id, "doing", version); !errors.Is(err, tasks.ErrChanged) {
 			t.Errorf("%q: err %v, want ErrChanged", version, err)
 		}
 	}

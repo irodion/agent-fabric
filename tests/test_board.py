@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 import httpx
 import pytest
 from test_digester import SKIPPED_TEST, Lab, a_repo, an_env
+from test_notify import a_receiver
 from test_panel import LISTEN, Panel, a_skip_then_a_todo, configure, other_repo, started, texts
 from test_task import CLAUDE
 from test_tracker import SECOND, T0, turn
@@ -169,6 +170,30 @@ def test_a_move_from_the_page_moves_the_card_and_opens_it_in_its_new_lane(
     )
     assert lane_of(lab, kb_go, client, card) == "review"
     assert followed(panel, done)["list"] == "Review app 1 Retry the upload"
+
+
+def test_a_move_from_the_page_posts_one_lane_change_signed_panel(
+    lab: Lab, kb_go: Path, client: Path, panel: Panel
+) -> None:
+    """The board's move goes through the same writer and is posted as the CLI's is, by the panel itself (§4.12)."""
+    card = a_card(lab, kb_go, client, "Secret plan", "A body that is never sent.\n")
+    root = str(client.parent)
+    html = board(panel, w=root, card=card)
+    with a_receiver(Path(lab.env["HOME"])) as receiver:
+        configure(lab, receiver.config)  # read at each post, so the running panel takes it
+
+        post(panel, f"/tasks/{card}/move", {"w": root, "status": "review", "version": version(html)})
+
+        (body,) = receiver.bodies()
+    assert {key: body[key] for key in ("event", "workspace", "card", "project", "from", "to", "actor")} == {
+        "event": "task.lane",
+        "workspace": root,
+        "card": card,
+        "project": "github.com/client/app",
+        "from": "backlog",
+        "to": "review",
+        "actor": "panel",
+    }
 
 
 def test_a_move_of_a_card_changed_since_the_page_showed_it_is_refused(lab: Lab, kb_go: Path, panel: Panel) -> None:

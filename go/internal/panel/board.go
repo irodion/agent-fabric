@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/irodion/agent-fabric/go/internal/notify"
 	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/tasks"
 	"github.com/irodion/agent-fabric/go/internal/workspace"
@@ -186,7 +187,12 @@ func boardRoutes(mux *http.ServeMux, store Store) {
 			http.Error(w, "kb panel: no such lane", http.StatusBadRequest)
 			return
 		}
-		err := cards.MoveFrom(id, status, r.PostFormValue("version"))
+		from, err := cards.MoveFrom(id, status, r.PostFormValue("version"))
+		if err == nil && from != status { // posted after the answer, which a webhook down or slow never holds up
+			moved := notify.Event{Event: "task.lane", Card: id, From: &from, To: status, Actor: "panel",
+				Time: time.Now().UTC().Format(time.RFC3339)}
+			go notify.Deliver(store.Env, cards, moved, notify.Settle)
+		}
 		if errors.Is(err, tasks.ErrChanged) {
 			http.Redirect(w, r, pageURL(key, "", id, "changed"), http.StatusSeeOther)
 			return

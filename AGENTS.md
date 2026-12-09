@@ -14,7 +14,8 @@ capture, is built too, with Copilot CLI's and Cursor CLI's own readers, the norm
 its own process and unit, over fabricd's `state.db`, with the turn-end drafts the digester keeps there (§4.8).
 Task cards' `kb task` is in Go, over a workspace's `tasks/`, with `kb doctor` setting the folder up, and makes a card
 from an open loop, which the Python `kb loopcard` reads (§4.12). The panel's `/tasks` board shows every workspace's
-cards and moves and comments on them through the same writer.
+cards and moves and comments on them through the same writer. A card added or moved to another lane is posted to a
+webhook where `[notify]` names one (§4.12).
 The rest of the design, including the panel's model bullets and the other `kb` commands, is still a plan (§9 has the
 phases).
 
@@ -193,6 +194,13 @@ reach them: `gitinfo._git` runs git with it, and `notes.missing_ref` expands `~`
   sandboxes' write lists with its inbox. The store's tests stage each case the design's reviews named;
   `internal/cli/task_test.go` runs the command with a stand-in `kb`, and `tests/test_task.py` end to end. The
   Python `kb note --task` writes no card itself: it runs `kb-go task comment`, found as `main` finds kb-go.
+- **Lane changes posted.** `internal/notify` posts a card's lane change to `[notify] url` (§4.12): `settings.go`
+  reads the table, `notify.go` signs and sends one post, and `deliver.go` waits `Settle`, reads the card again and
+  sends only where it's still in the event's lane, logging a failure to `notify.log`. `kb task add` and `move` hand
+  the event to `kb-go notify`, a detached child that `start.go` starts, so the command never waits. The board's move
+  delivers it from a goroutine. A store's move gives the lane the card was in. Go tests post to `httptest`, and
+  `tests/test_notify.py` and `tests/test_board.py` to a fake receiver on 127.0.0.1, which the address rule allows
+  without a switch.
 - **fabricd.** `fabricd.start` is the process (`fabricd` on PATH): it reads `[agentsview] port` and `[sessions]
   idle_minutes` once, takes `fabricd.lock` beside `state.db` so that one runs per data folder, and runs `fabricd.serve`
   until SIGTERM or SIGINT, which waits for the step under way; a second signal ends it at once. The tracker and the

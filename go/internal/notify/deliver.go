@@ -1,0 +1,110 @@
+package notify
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/irodion/agent-fabric/go/internal/paths"
+	"github.com/irodion/agent-fabric/go/internal/tasks"
+	"github.com/irodion/agent-fabric/go/internal/workspace"
+)
+
+// Settle is how long a lane change waits before it's posted, so that a burst of moves posts once: each post goes only
+// where the card is still in the lane it names, so the last move of a burst is the one that's sent.
+const Settle = 3 * time.Second
+
+// Deliver posts a lane change after settle, where `[notify]` is set and the card is still in the event's lane, with
+// the card's own project. A failure, `[notify]` set wrong included, is one line in `notify.log` in kb's data folder,
+// which names neither the address nor the secret; nothing is retried.
+func Deliver(env paths.Env, store tasks.Store, event Event, settle time.Duration) {
+	settings, err := ReadSettings(env)
+	if err != nil {
+		record(env, event, err)
+		return
+	}
+	if settings == (Settings{}) {
+		return
+	}
+	time.Sleep(settle)
+	entry, err := store.Get(event.Card)
+	if err != nil || entry.Card == nil || entry.Lane() != event.To {
+		return // moved on, whose own post says where it went, or gone, or one kb can't read
+	}
+	event.Workspace = workspaceOf(env, store)
+	event.Project = ""
+	if projectID(entry.Card.Project) {
+		event.Project = entry.Card.Project
+	}
+	if !agentName(event.Actor) {
+		event.Actor = ""
+	}
+	if err := Send(context.Background(), settings, event, time.Now()); err != nil {
+		record(env, event, err)
+	}
+}
+
+// projectID is a card's project as kb names one, a remote's address, a folder or `machine`, and not text an agent
+// wrote to be read: no space, no character that acts instead of showing, and not long.
+func projectID(project string) bool {
+	if project == "" || len(project) > 300 || !utf8.ValidString(project) {
+		return false
+	}
+	for _, r := range project {
+		if r == ' ' || !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// agentName is a signature's name, short and printable, not a message an agent wrote into its --agent.
+func agentName(name string) bool {
+	if utf8.RuneCountInString(name) > 64 || !utf8.ValidString(name) {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// workspaceOf names the store's workspace as kb's config does, "default" or its root, "" where none holds it.
+func workspaceOf(env paths.Env, store tasks.Store) string {
+	every, _ := workspace.Every(env)
+	for _, space := range every {
+		if dir, err := space.Tasks(env); err == nil && dir == store.Dir {
+			if space.Root == "" {
+				return "default"
+			}
+			return space.Root
+		}
+	}
+	return ""
+}
+
+// record adds a failure's line to the log, as best it can: a sandbox may not let it write there.
+func record(env paths.Env, event Event, failure error) {
+	data, err := paths.Data(env)
+	if err != nil {
+		return
+	}
+	file, err := os.OpenFile(paths.Join(data, "notify.log"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	from := "new"
+	if event.From != nil {
+		from = *event.From
+	}
+	reason := strings.ReplaceAll(failure.Error(), "\n", " ")
+	fmt.Fprintf(file, "%s\t%s\t%s->%s\tnot sent: %s\n", time.Now().UTC().Format(time.RFC3339), event.Card, from,
+		event.To, reason)
+}
