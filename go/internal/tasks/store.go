@@ -346,15 +346,15 @@ func (s Store) Comment(id, author, text string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return s.update(id, func(_ Card, card string) (string, error) {
-		if !strings.HasSuffix(card, "\n") {
-			card += "\n"
+	return s.update(id, func(_ Card, before string) (string, error) {
+		if !strings.HasSuffix(before, "\n") {
+			before += "\n"
 		}
-		if _, rest, _ := split(card); !hasComments(rest) {
-			card += "\n" + Comments + "\n"
+		if _, rest, _ := split(before); !hasComments(rest) {
+			before += "\n" + Comments + "\n"
 		}
 		heading := "### " + now.UTC().Format(stamp) + signedBy + author
-		return card + "\n" + heading + "\n" + Escape(text) + "\n", nil
+		return before + "\n" + heading + "\n" + Escape(text) + "\n", nil
 	})
 }
 

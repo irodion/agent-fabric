@@ -244,7 +244,10 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 // child's to log. actor is asked only where something is posted, as signing a move asks the Python kb.
 func announce(ctx kbmcp.Context, store tasks.Store, id string, from *string, to string, actor func() string) {
 	event, changed := notify.Lane(id, from, to, "", now(ctx))
-	if settings, err := notify.ReadSettings(ctx.Env); !changed || (err == nil && settings == (notify.Settings{})) {
+	if !changed {
+		return
+	}
+	if settings, err := notify.ReadSettings(ctx.Env); err == nil && settings == (notify.Settings{}) {
 		return
 	}
 	event.Actor = actor()

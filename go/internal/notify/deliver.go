@@ -53,7 +53,7 @@ func Deliver(env paths.Env, store tasks.Store, event Event, settle time.Duration
 // projectID is a card's project as kb names one, a remote's address, a folder or `machine`, and not text an agent
 // wrote to be read: no space and not long.
 func projectID(project string) bool {
-	return project != "" && !strings.ContainsRune(project, ' ') && plain(project, 300)
+	return project != "" && len(project) <= 300 && !strings.ContainsRune(project, ' ') && plain(project, 300)
 }
 
 // agentName is a signature's name, not a message an agent wrote into its --agent.
