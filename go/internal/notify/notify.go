@@ -102,7 +102,7 @@ func readSecret(name string) ([]byte, error) {
 		return nil, fmt.Errorf("can't read the secret file: %w", err)
 	}
 	secret = bytes.TrimRight(secret, "\n")
-	if len(secret) == 0 { // a key anyone could sign with
+	if len(bytes.TrimSpace(secret)) == 0 { // a key anyone could sign with
 		return nil, errors.New("the secret file is empty")
 	}
 	return secret, nil

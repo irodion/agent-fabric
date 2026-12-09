@@ -14,13 +14,15 @@ import (
 	"github.com/irodion/agent-fabric/go/internal/workspace"
 )
 
-// Settle is how long a lane change waits before it's posted, so that a burst of moves posts once: each post goes only
-// where the card is still in the lane it names, so the last move of a burst is the one that's sent.
+// Settle is how long a lane change waits before it's posted, to coalesce a burst of moves: each post goes only where
+// the card is still in the lane it names, so a burst through several lanes posts its last move alone, though one
+// that comes back to a lane it passed posts each move into it (docs/design.md §4.12).
 const Settle = 3 * time.Second
 
 // Deliver posts a lane change after settle, where `[notify]` is set and the card is still in the event's lane, with
 // the card's own project. A failure, `[notify]` set wrong included, is one line in `notify.log` in kb's data folder,
-// which names neither the address nor the secret; nothing is retried.
+// which names neither the secret nor the address's path or query, though a network error can name its host; nothing
+// is retried.
 func Deliver(env paths.Env, store tasks.Store, event Event, settle time.Duration) {
 	settings, err := ReadSettings(env)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/irodion/agent-fabric/go/internal/paths"
 	"github.com/irodion/agent-fabric/go/internal/tasks"
@@ -38,16 +39,28 @@ func Start(env paths.Env, store tasks.Store, event Event) {
 
 // Main is `kb-go notify`'s: the event Start handed over, read back and delivered. Any process can run it with any
 // event, so it signs only one kb's own writers could have sent: a lane change between lanes' names, by an actor kb
-// would sign, never the board, which only the panel's own goroutine names.
+// would sign, never the board, which only the panel's own goroutine names, at a UTC time, about a card in a
+// workspace's own tasks folder.
 func Main(env paths.Env, dir, event string) {
 	var parsed Event
-	if json.Unmarshal([]byte(event), &parsed) != nil || parsed.Event != "task.lane" ||
-		strings.EqualFold(strings.TrimSpace(parsed.Actor), "panel") {
+	store := tasks.Store{Dir: dir}
+	if json.Unmarshal([]byte(event), &parsed) != nil || !written(parsed) || workspaceOf(env, store) == "" {
 		return
+	}
+	Deliver(env, store, parsed, Settle)
+}
+
+// written is an event kb task add or move could have given: a new card in the backlog, or a move into another lane
+// from a lane's name.
+func written(event Event) bool {
+	at, err := time.Parse(time.RFC3339, event.Time)
+	switch {
+	case event.Event != "task.lane", strings.EqualFold(strings.TrimSpace(event.Actor), "panel"),
+		err != nil, at.UTC().Format(time.RFC3339) != event.Time, !slices.Contains(tasks.Lanes, event.To):
+		return false
+	case event.From == nil:
+		return event.To == tasks.Lanes[0]
 	}
 	lanes := append(slices.Clone(tasks.Lanes), tasks.Unsorted)
-	if parsed.From != nil && (!slices.Contains(lanes, *parsed.From) || *parsed.From == parsed.To) {
-		return
-	}
-	Deliver(env, tasks.Store{Dir: dir}, parsed, Settle)
+	return slices.Contains(lanes, *event.From) && *event.From != event.To
 }
