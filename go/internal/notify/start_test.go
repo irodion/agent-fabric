@@ -25,6 +25,7 @@ func TestTheChildRefusesAnEventNoWriterOfKbsCouldHaveGiven(t *testing.T) {
 		"a time not in UTC":       func(e *Event) { e.Time = "2026-12-09T10:00:00+02:00" },
 		"a lane that is no lane":  func(e *Event) { e.To = "unsorted" },
 		"a new card past backlog": func(e *Event) { e.From = nil },
+		"a card that is no id":    func(e *Event) { e.Card += "\nnot sent: a line of its own" },
 	} {
 		event := lane(id, "doing", "done")
 		change(&event)
@@ -40,7 +41,9 @@ func TestTheChildRefusesAnEventNoWriterOfKbsCouldHaveGiven(t *testing.T) {
 	}
 }
 
-func TestTheChildRefusesAFolderThatIsNoWorkspacesCards(t *testing.T) {
+// A folder kb's config doesn't name, as where Go and Python spell one folder two ways, still posts, with no
+// workspace, rather than dropping the change without a word.
+func TestAFolderNoWorkspaceNamesPostsWithNoWorkspace(t *testing.T) {
 	server, got := receiver(t, http.StatusOK)
 	env, _, _ := board(t, server.URL, "done", "github.com/example/demo")
 	elsewhere := tasks.Store{Dir: t.TempDir()}
@@ -54,8 +57,11 @@ func TestTheChildRefusesAFolderThatIsNoWorkspacesCards(t *testing.T) {
 
 	select {
 	case post := <-got:
-		t.Errorf("sent %s", post.body)
+		if !strings.Contains(post.body, `"workspace":""`) {
+			t.Errorf("sent %s", post.body)
+		}
 	default:
+		t.Error("nothing sent")
 	}
 }
 
