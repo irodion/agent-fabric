@@ -129,7 +129,7 @@ func taskCommand(call context.Context, args []string, ctx kbmcp.Context) (string
 			return "", err
 		}
 		from, err := store.Move(rest[0], rest[1])
-		if err == nil && from != rest[1] { // a move within its lane changes nothing to tell
+		if err == nil {
 			announce(ctx, store, rest[0], &from, rest[1], func() string {
 				signature, _ := ctx.Sign(call, "") // who moved it, as a note would be signed; "" where kb can't tell
 				return signature["name"]
@@ -243,11 +243,12 @@ func taskAdd(call context.Context, args []string, ctx kbmcp.Context) (string, er
 // that the command doesn't wait for. Nothing about it fails the write, which is done: a `[notify]` set wrong is the
 // child's to log. actor is asked only where something is posted, as signing a move asks the Python kb.
 func announce(ctx kbmcp.Context, store tasks.Store, id string, from *string, to string, actor func() string) {
-	if settings, err := notify.ReadSettings(ctx.Env); err == nil && settings == (notify.Settings{}) {
+	event, changed := notify.Lane(id, from, to, "", now(ctx))
+	if settings, err := notify.ReadSettings(ctx.Env); !changed || (err == nil && settings == (notify.Settings{})) {
 		return
 	}
-	notify.Start(ctx.Env, store, notify.Event{Event: "task.lane", Card: id, From: from, To: to, Actor: actor(),
-		Time: now(ctx).UTC().Format(time.RFC3339)})
+	event.Actor = actor()
+	notify.Start(ctx.Env, store, event)
 }
 
 // allUTF8 checks each value on its own: joined, two halves of a character, one at the end of a value and one at

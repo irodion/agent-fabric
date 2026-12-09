@@ -296,11 +296,10 @@ func (s Store) move(id, status string, read *string) (string, error) {
 		return "", fmt.Errorf("%q is no lane: %s", status, strings.Join(Lanes, ", "))
 	}
 	var from string
-	err := s.update(id, func(text string) (string, error) {
+	err := s.update(id, func(card Card, text string) (string, error) {
 		if read != nil && version(text) != *read { // under the card's lock: no write comes between
 			return "", ErrChanged
 		}
-		card, _ := Parse(id, text) // it passed when update read it
 		from = card.Lane()
 		head, rest, _ := split(text) // the card passed Parse, so it has front matter
 		var lines []string
@@ -347,7 +346,7 @@ func (s Store) Comment(id, author, text string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return s.update(id, func(card string) (string, error) {
+	return s.update(id, func(_ Card, card string) (string, error) {
 		if !strings.HasSuffix(card, "\n") {
 			card += "\n"
 		}
@@ -369,13 +368,13 @@ func isControl(r rune) bool {
 }
 
 // update rewrites a card under its lock, as change gives it: a card kb can't read or refuses isn't written.
-func (s Store) update(id string, change func(string) (string, error)) error {
+func (s Store) update(id string, change func(Card, string) (string, error)) error {
 	return s.locked(id, func(folder *os.File) error {
-		_, before, err := readCard(folder, id)
+		card, before, err := readCard(folder, id)
 		if err != nil {
 			return writeRefused(id, err)
 		}
-		text, err := change(before) // normalized by readCard, so a hand edit's CRLF is written back as LF
+		text, err := change(card, before) // normalized by readCard, so a hand edit's CRLF is written back as LF
 
 		if err != nil {
 			return err

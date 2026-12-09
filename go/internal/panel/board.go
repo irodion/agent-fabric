@@ -188,10 +188,8 @@ func boardRoutes(mux *http.ServeMux, store Store) {
 			return
 		}
 		from, err := cards.MoveFrom(id, status, r.PostFormValue("version"))
-		if err == nil && from != status { // posted after the answer, which a webhook down or slow never holds up
-			moved := notify.Event{Event: "task.lane", Card: id, From: &from, To: status, Actor: "panel",
-				Time: time.Now().UTC().Format(time.RFC3339)}
-			go notify.Deliver(store.Env, cards, moved, notify.Settle)
+		if moved, changed := notify.Lane(id, &from, status, notify.PanelActor, time.Now()); err == nil && changed {
+			go notify.Deliver(store.Env, cards, moved, notify.Settle) // after the answer: a slow webhook can't hold it
 		}
 		if errors.Is(err, tasks.ErrChanged) {
 			http.Redirect(w, r, pageURL(key, "", id, "changed"), http.StatusSeeOther)

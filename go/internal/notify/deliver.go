@@ -51,30 +51,18 @@ func Deliver(env paths.Env, store tasks.Store, event Event, settle time.Duration
 }
 
 // projectID is a card's project as kb names one, a remote's address, a folder or `machine`, and not text an agent
-// wrote to be read: no space, no character that acts instead of showing, and not long.
+// wrote to be read: no space and not long.
 func projectID(project string) bool {
-	if project == "" || len(project) > 300 || !utf8.ValidString(project) {
-		return false
-	}
-	for _, r := range project {
-		if r == ' ' || !unicode.IsPrint(r) {
-			return false
-		}
-	}
-	return true
+	return project != "" && !strings.ContainsRune(project, ' ') && plain(project, 300)
 }
 
-// agentName is a signature's name, short and printable, not a message an agent wrote into its --agent.
-func agentName(name string) bool {
-	if utf8.RuneCountInString(name) > 64 || !utf8.ValidString(name) {
-		return false
-	}
-	for _, r := range name {
-		if !unicode.IsPrint(r) {
-			return false
-		}
-	}
-	return true
+// agentName is a signature's name, not a message an agent wrote into its --agent.
+func agentName(name string) bool { return plain(name, 64) }
+
+// plain is text of at most `most` characters, each one that shows rather than acts, as a bidi override does.
+func plain(text string, most int) bool {
+	return utf8.ValidString(text) && utf8.RuneCountInString(text) <= most &&
+		!strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 // workspaceOf names the store's workspace as kb's config does, "default" or its root, "" where none holds it.

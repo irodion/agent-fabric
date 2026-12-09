@@ -40,6 +40,19 @@ type Event struct {
 	Time      string  `json:"time"` // when it moved, UTC
 }
 
+// laneEvent is the one kind of event there is.
+const laneEvent = "task.lane"
+
+// PanelActor is the board's own moves' actor, as it signs its comments, which no other writer may name (§4.12).
+const PanelActor = "panel"
+
+// Lane is the event for a card's lane change at `at`, from nil for a new card, and false for a move within its own
+// lane, which changes nothing to tell.
+func Lane(card string, from *string, to, actor string, at time.Time) (Event, bool) {
+	return Event{Event: laneEvent, Card: card, From: from, To: to, Actor: actor,
+		Time: at.UTC().Format(time.RFC3339)}, from == nil || *from != to
+}
+
 // Send posts the event once, signed with the secret as `X-Firstmate-Signature: t=<unix>,v1=<HMAC-SHA256 of
 // "<unix>.<body>">`, so the secret itself never leaves the machine.
 func Send(call context.Context, settings Settings, event Event, now time.Time) error {

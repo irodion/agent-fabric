@@ -55,12 +55,13 @@ func Main(env paths.Env, dir, event string) {
 func written(event Event) bool {
 	at, err := time.Parse(time.RFC3339, event.Time)
 	switch {
-	case event.Event != "task.lane", !tasks.ValidID(event.Card), strings.EqualFold(strings.TrimSpace(event.Actor), "panel"),
+	case event.Event != laneEvent, !tasks.ValidID(event.Card),
+		strings.EqualFold(strings.TrimSpace(event.Actor), PanelActor),
 		err != nil, at.UTC().Format(time.RFC3339) != event.Time, !slices.Contains(tasks.Lanes, event.To):
 		return false
 	case event.From == nil:
 		return event.To == tasks.Lanes[0]
 	}
-	lanes := append(slices.Clone(tasks.Lanes), tasks.Unsorted)
-	return slices.Contains(lanes, *event.From) && *event.From != event.To
+	from := *event.From
+	return (slices.Contains(tasks.Lanes, from) || from == tasks.Unsorted) && from != event.To
 }
