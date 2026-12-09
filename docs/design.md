@@ -1865,7 +1865,7 @@ Reproduced with --count 50.
   unless kb's config sets both `[notify] url` and `secret_file`, and there is no default address. The event has no
   free text: `{"event": "task.lane", "workspace", "card", "project", "from", "to", "actor", "time"}`, with `from`
   null for a new card, a lane's name never a status's own text (`unsorted` for one that names none), the workspace
-  as `default` or its root from kb's config, the project the card's own where it reads as an id, and the actor the
+  as `default` or its root from kb's config (empty where none names the card's folder), the project the card's own where it reads as an id, and the actor the
   move's signature (§4.10), the card's for a new one, or `panel`. No title, description or comment is sent, as an
   agent wrote them. A post is signed as First Mate's hook signs its own, `X-Firstmate-Signature: t=<unix
   time>,v1=<HMAC-SHA256 of "<t>.<body>">`, with the secret read at each send from `secret_file`, outside the repo,
@@ -2012,7 +2012,8 @@ image `build-agentsview.yml` uses, and the vet gate scans `go/go.mod` with the r
 - A task card's lane change can be posted to a webhook, off unless `[notify]` names one (§4.12, 2026-12-09). The
   post carries ids, lanes, a project id and a signature's name, never a card's text, and is signed with an HMAC
   whose secret stays in its file. The address must be HTTPS, but for plain HTTP to 127.0.0.1, and a redirect isn't
-  followed. What reaches the receiver is that a card in a workspace moved, and who moved it.
+  followed. What reaches the receiver is that a card moved, in which workspace where kb's
+  config names it, and who moved it.
 - The waiting list (§4.8) asks GitHub, through `gh` and its login, for my open pull requests, each time the panel's
   `/waiting` page opens or catchup runs; it sends only that query. Their titles, ship-flow's pause reasons and old
   status notes' first lines reach an agent through catchup, under the untrusted header, the notes of its own

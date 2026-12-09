@@ -31,7 +31,7 @@ type Settings struct {
 // Event is what a post says: a card's lane before and after, with no free text, as no title, body or comment.
 type Event struct {
 	Event     string  `json:"event"`     // "task.lane"
-	Workspace string  `json:"workspace"` // "default", or the workspace's root
+	Workspace string  `json:"workspace"` // "default", the workspace's root, or "" where none names the folder
 	Card      string  `json:"card"`
 	Project   string  `json:"project"`
 	From      *string `json:"from"` // nil for a new card
